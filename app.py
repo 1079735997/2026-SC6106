@@ -19,10 +19,10 @@ def TransferMoney():
     return (render_template("TransferMoney.html"))
 
 
-@app.route("/storeMoney")
+@app.route("/storeMoney", methods=["GET", "POST"])
 def store_money():
     return render_template(
-        "StoreMoney.html", contract_address=os.getenv("STORE_MONEY_CONTRACT_ADDRESS", "")
+        "StoreMoney.html"
     )
 
 

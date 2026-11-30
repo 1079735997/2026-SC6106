@@ -7,8 +7,8 @@
     <div class="container">
         <h2>Deposit Money</h2>
         <input type="text" id="depositor" placeholder="Depositor Address">
-        <input type="number" id="amount" placeholder="Amount">
-        <button class="btn" onclick="deposit()">Deposit Money</button>
+      	<input type="number" id="amount" min="0" step="1" placeholder="Amount">
+        <button class="btn" onclick="storeMoney()">Store Money</button>
         <button class="btn" onclick="view_transaction()">View Transaction</button>
         <form action="/main" method="post">
             <input type="submit" value="Main">
@@ -18,45 +18,30 @@
 
         <script src ="https://cdn.jsdelivr.net/npm/web3@1.5.2/dist/web3.min.js"></script>
         <script>
-            const contractAddress = "0xbc6da9706565d0251e946fc4ca1741bed2defa09"; 
+            const contractAddress = "0x3739f98e970fe140f475b9e967bb1648ca637659"; 
             const contractABI = [
 	{
 		"inputs": [
 			{
 				"internalType": "address",
-				"name": "payer_add",
-				"type": "address"
-			},
-			{
-				"internalType": "address",
-				"name": "payee_add",
+				"name": "_depositor",
 				"type": "address"
 			},
 			{
 				"internalType": "uint256",
-				"name": "amount_transfer",
+				"name": "amount",
 				"type": "uint256"
 			}
 		],
-		"name": "deposit",
+		"name": "store",
 		"outputs": [],
 		"stateMutability": "nonpayable",
 		"type": "function"
 	},
 	{
 		"inputs": [],
-		"stateMutability": "nonpayable",
-		"type": "constructor"
-	},
-	{
-		"inputs": [],
-		"name": "check_transaction",
+		"name": "transaction",
 		"outputs": [
-			{
-				"internalType": "address",
-				"name": "",
-				"type": "address"
-			},
 			{
 				"internalType": "address",
 				"name": "",
@@ -71,25 +56,23 @@
 		"stateMutability": "view",
 		"type": "function"
 	}
-];
+]
             const web3 = new Web3(Web3.givenProvider);
             const contract = new web3.eth.Contract(contractABI,contractAddress);
 
-            async function deposit() {
+            async function storeMoney() {
                 const accounts = await web3.eth.requestAccounts();
                 console.log(accounts[0]);
                 const depositor = document.getElementById("depositor").value;
                 const amount = document.getElementById("amount").value;
-                console.log(depositor,amount)
-
-                await contract.methods.deposit_money(depositor,amount).send({from:accounts[0]});
+                await contract.methods.store(depositor,amount).send({from:accounts[0]});
             }
 
             async function view_transaction() {
                 result = await contract.methods.deposit_view().call();
                 console.log(result[0],result[1]);
 
-                document.getElementById("view_depositor").innerText = "Payer : " + result[0];
+                document.getElementById("view_depositor").innerText = "Depositor : " + result[0];
                 document.getElementById("view_amount").innerText = "Amount : " + result[1];
             }
 
