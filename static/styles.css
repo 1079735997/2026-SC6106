@@ -71,6 +71,10 @@ button:hover {
     background-color: #0056b3;
 }
 
+#vote button:disabled {
+    background-color: #637182;
+    cursor: default;
+}
 
 p {
     margin-top: 20px;

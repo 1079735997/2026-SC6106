@@ -26,5 +26,16 @@ def store_money():
     )
 
 
+@app.route("/vote")
+def vote():
+    return render_template(
+        "Vote.html",
+        contract_address=os.environ.get(
+            "VOTE_CONTRACT_ADDRESS", "0x5d8c1bcb8048873a1e0747b07af982ee68fd84b4"
+        ).strip(),
+        chain_id=os.environ.get("VOTE_CHAIN_ID", "11155111").strip(),
+    )
+
+
 if __name__ == "__main__":
     app.run()
