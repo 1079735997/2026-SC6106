@@ -1,0 +1,25 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# Node / Hardhat
+node_modules/
+artifacts/
+cache/
+typechain-types/
+coverage/
+coverage.json
+
+# 本地环境变量（含私钥！绝对不要提交）
+.env
+
+# 本地链部署产物（Sepolia 的地址文件需要提交，本地的不用）
+static/contracts/*.localhost.json
+static/contracts/*.hardhat.json
+
+# 后端本地数据库和测试缓存
+instance/
+*.db
+.pytest_cache/
