@@ -35,7 +35,7 @@
 | 幻灯片 | ⬜ | | |
 | 用户手册 | ⬜ | | |
 | 个人贡献报告（每人一份） | ⬜ | 贡献历史看 GitHub 提交记录，所以大家都要用自己的账号提交 | 每人 |
-| 把代码推送到 GitHub 团队仓库 | ⬜ | 目前代码只在 catjlx 本机的 `feature/escrow` 分支；推送后才能部署和协作 | catjlx |
+| 把代码推送到 GitHub 团队仓库 | ✅ | 已推送到 [`1079735997/2026-SC6106`](https://github.com/1079735997/2026-SC6106) 的 `feature/escrow` 分支，尚未合并进 `main` | catjlx |
 | （可选）Etherscan 源码验证 | ⬜ | 验证后 Etherscan 能直接显示函数名；需要 Etherscan API Key | |
 
 ## 3. 公开信息
@@ -76,15 +76,28 @@ catjlx 在 Sepolia 上用过的测试账号（地址是公开的，私钥不会�
 
 ## 4. 部署到 Render（录制同学先做这一步）
 
+### 4.0 拉代码（用来跑本地测试和提交；只部署 Render 的话可以跳过）
+
+```bash
+git clone https://github.com/1079735997/2026-SC6106.git -b feature/escrow
+cd 2026-SC6106
+git config user.name  "你的名字"
+git config user.email "你的 GitHub 邮箱"   # 必须是添加到你 GitHub 账号里的邮箱，提交才会算作你的贡献
+```
+
+- 想推送代码，需要先被仓库所有者加为协作者（仓库 Settings → Collaborators）。推送时密码一栏填 GitHub 的 **Personal Access Token**（勾选 `repo`），不能填登录密码。
+- 先在自己的分支上改，再开 Pull Request，不要直接推 `main`。提交前看 `git status --short`，**不应出现 `.env`**。
+
 ### 4.1 前提
 
-- 代码已经推送到 GitHub，且你的 Render 账号能访问该仓库。**目前还没推送**，由 catjlx 推送 `feature/escrow` 分支。分支合并进 `main` 之前，部署时选择 `feature/escrow` 分支即可。
+- 代码已经在 GitHub：仓库 `https://github.com/1079735997/2026-SC6106`，分支 `feature/escrow`（合并进 `main` 之前部署时选这个分支；合并后改选 `main`）。
+- Render 要能读到这个仓库：如果仓库是公开的，创建 Blueprint 时可以选 **Public Git Repository** 直接粘贴上面的地址，不需要授权；找不到这个选项，或仓库是私有的，就在 Render 里连接 GitHub 并授权该仓库。
 - 仓库里已经有：`render.yaml`（Blueprint）、`.python-version`（3.12）、`requirements.txt`（含 `gunicorn`、`psycopg2-binary`）、`static/contracts/*.sepolia.json`。你不需要改任何文件。
 
 ### 4.2 操作步骤
 
 1. 注册 / 登录 [Render](https://dashboard.render.com)，在 Account Settings 里连接 GitHub，并授权访问本仓库。
-2. 控制台点 **New → Blueprint**，选中本仓库和分支（`feature/escrow`，合并后用 `main`）。
+2. 控制台点 **New → Blueprint**，选中本仓库（或粘贴公开仓库地址）和分支（`feature/escrow`，合并后用 `main`）。
 3. Render 读取 `render.yaml`，会列出一个 Web 服务 `escrow-marketplace` 和一个数据库 `escrow-db`，确认后点 **Apply / Deploy**。
 4. 等构建完成（几分钟）。服务页面顶部会显示公网网址，形如 `https://escrow-marketplace-xxxx.onrender.com`。
 5. 验证，依次打开（把网址换成你自己的）：
@@ -351,7 +364,8 @@ catjlx 在 Sepolia 上用过的测试账号（地址是公开的，私钥不会�
 
 ### 8.2 catjlx
 
-- [ ] 把 `feature/escrow` 推送到 GitHub，告诉大家分支名和仓库地址
+- [x] 把 `feature/escrow` 推送到 GitHub（`1079735997/2026-SC6106`，分支 `feature/escrow`）
+- [ ] 录制同学部署成功后，开 Pull Request 把 `feature/escrow` 合并进 `main`，并检查 README 里的公网网址
 - [ ] 回答录制同学在部署中遇到的问题
 
 ### 8.3 报告、图、幻灯片、手册（还没开始）
