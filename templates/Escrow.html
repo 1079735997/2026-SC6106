@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Escrow Marketplace</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='escrow.css') }}">
+    <script defer src="https://cdn.jsdelivr.net/npm/web3@1.5.2/dist/web3.min.js"></script>
+    <script defer src="{{ url_for('static', filename='escrow.js') }}"></script>
+</head>
+<body>
+<header class="topbar">
+    <div class="wrap topbar-inner">
+        <h1>Escrow Marketplace</h1>
+        <div class="wallet">
+            <span id="wallet-info" class="wallet-info">Wallet not connected</span>
+            <span id="role-badges"></span>
+            <button type="button" id="connect-btn" class="btn">Connect MetaMask</button>
+            <a class="link" href="{{ url_for('main') }}">Main menu</a>
+        </div>
+    </div>
+</header>
+
+<main class="wrap">
+    <div id="message" class="message" role="status" aria-live="polite" hidden></div>
+    <div id="network-warning" class="message warn" hidden>
+        <span id="network-warning-text"></span>
+        <button type="button" id="switch-btn" class="btn small">Switch network</button>
+    </div>
+
+    <section class="panel" aria-labelledby="stats-title">
+        <h2 id="stats-title">Marketplace overview</h2>
+        <div id="stats" class="stats"></div>
+    </section>
+
+    <div class="grid">
+        <section class="panel" aria-labelledby="create-title">
+            <h2 id="create-title">Post a job</h2>
+            <p class="hint">Funds are locked in the contract until the work is approved, refunded, or ruled on by the arbitrator.</p>
+            <form id="create-form" autocomplete="off">
+                <label for="title">Title</label>
+                <input id="title" maxlength="100" required placeholder="e.g. Design a logo">
+                <label for="description">Description</label>
+                <textarea id="description" maxlength="2000" rows="4" required placeholder="What needs to be delivered?"></textarea>
+                <label for="freelancer">Freelancer address</label>
+                <input id="freelancer" required placeholder="0x…">
+                <div class="row">
+                    <div>
+                        <label for="amount">Payment (ETH)</label>
+                        <input id="amount" type="number" min="0" step="any" required placeholder="0.1">
+                    </div>
+                    <div>
+                        <label for="deadline">Delivery deadline</label>
+                        <input id="deadline" type="datetime-local" required>
+                    </div>
+                </div>
+                <button type="submit" id="create-btn" class="btn primary" disabled>Lock funds &amp; create job</button>
+            </form>
+        </section>
+
+        <aside>
+            <section class="panel" aria-labelledby="rep-title">
+                <h2 id="rep-title">My reputation</h2>
+                <div id="reputation" class="hint">Connect your wallet to see your on-chain reputation.</div>
+            </section>
+            <section class="panel" id="admin-panel" hidden aria-labelledby="admin-title">
+                <h2 id="admin-title">Owner tools</h2>
+                <div id="admin-info" class="hint"></div>
+                <button type="button" id="withdraw-btn" class="btn">Withdraw fees</button>
+            </section>
+        </aside>
+    </div>
+
+    <section class="panel" aria-labelledby="jobs-title">
+        <div class="jobs-head">
+            <h2 id="jobs-title">Jobs</h2>
+            <div class="filters" role="tablist" aria-label="Job filters">
+                <button type="button" class="chip active" data-filter="all">All</button>
+                <button type="button" class="chip" data-filter="client">I'm the client</button>
+                <button type="button" class="chip" data-filter="freelancer">I'm the freelancer</button>
+                <button type="button" class="chip" data-filter="disputed">Disputes</button>
+                <button type="button" id="refresh-btn" class="chip">Refresh</button>
+            </div>
+        </div>
+        <div id="jobs" class="jobs"></div>
+    </section>
+</main>
+</body>
+</html>
