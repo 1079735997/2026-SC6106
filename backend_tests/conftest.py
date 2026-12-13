@@ -127,6 +127,7 @@ def app(chain, tmp_path):
             "RPC_URL": RPC,
             "CONTRACT_NETWORK": "localhost",
             "CONTRACTS_DIR": str(chain.deploy_dir),
+            "SYNC_MIN_INTERVAL": 0,  # 测试里每次读取都要看到最新的链上状态
         }
     )
 

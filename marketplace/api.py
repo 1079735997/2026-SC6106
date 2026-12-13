@@ -1,5 +1,6 @@
 """REST API：/api/*。链下内容的登记、任务查询、信誉查询、统计。"""
 import json
+import time
 from decimal import Decimal
 
 from flask import Blueprint, current_app, jsonify, request
@@ -39,13 +40,21 @@ def checksum(addr: str) -> str:
     return Web3.to_checksum_address(addr) if addr else addr
 
 
-def try_sync():
-    """尽力同步；节点不可用时返回 False，接口仍然返回数据库里已有的数据。"""
+def try_sync(force: bool = False):
+    """尽力同步；节点不可用时返回 False，接口仍然返回数据库里已有的数据。
+
+    页面一次会同时请求任务列表和统计，每次同步都要访问节点，所以短时间内只同步一次
+    （SYNC_MIN_INTERVAL 秒，默认 3）。交易确认后前端会调用 POST /api/sync，那次是强制同步。"""
     client = chain()
     if client is None:
         return False
+    interval = float(current_app.config.get("SYNC_MIN_INTERVAL", 3))
+    now = time.monotonic()
+    if not force and interval > 0 and now - current_app.extensions.get("marketplace_last_sync", -1e9) < interval:
+        return True
     try:
         sync_chain(client)
+        current_app.extensions["marketplace_last_sync"] = time.monotonic()
         return True
     except ChainUnavailable:
         return False
@@ -80,7 +89,7 @@ def _review_period():
     if client is None:
         return None
     try:
-        return client.admin_info()["reviewPeriod"]
+        return client.review_period()
     except ChainUnavailable:
         return None
 
@@ -176,7 +185,7 @@ def prepare_delivery(job_id: int):
     if not address or _bad_address(address):
         return error("需要提供接单方的有效地址 address", 400)
 
-    try_sync()  # 先同步，保证用的是最新的链上状态
+    try_sync(force=True)  # 先同步，保证用的是最新的链上状态
     job = db.session.get(Job, job_id)
     if job is None:
         return error("任务不存在", 404)
@@ -198,7 +207,9 @@ def sync():
     if client is None:
         return error("合约尚未配置", 503)
     try:
-        return jsonify(sync_chain(client))
+        result = sync_chain(client)
+        current_app.extensions["marketplace_last_sync"] = time.monotonic()
+        return jsonify(result)
     except ChainUnavailable as exc:
         return error(str(exc), 503)
 

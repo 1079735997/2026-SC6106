@@ -75,6 +75,31 @@ def test_roles_follow_the_chain(client, chain):
     assert client.get("/api/roles/not-an-address").status_code == 400
 
 
+def test_reads_share_one_sync_but_post_sync_is_forced(app, client, chain, monkeypatch):
+    """页面同时请求任务列表和统计时，短时间内只访问一次节点做同步；交易确认后的 POST /api/sync 总是强制同步。"""
+    import marketplace.api as api_module
+
+    calls = []
+    real = api_module.sync_chain
+    monkeypatch.setattr(api_module, "sync_chain", lambda c: calls.append(1) or real(c))
+
+    app.config["SYNC_MIN_INTERVAL"] = 60
+    for _ in range(3):
+        assert client.get("/api/jobs").status_code == 200
+        assert client.get("/api/stats").status_code == 200
+    assert len(calls) == 1
+
+    assert client.post("/api/sync").status_code == 200
+    assert len(calls) == 2
+    assert client.get("/api/jobs").status_code == 200   # 刚强制同步过，读取不再重复
+    assert len(calls) == 2
+
+    app.config["SYNC_MIN_INTERVAL"] = 0                 # 关闭节流后每次都同步
+    client.get("/api/jobs")
+    client.get("/api/jobs")
+    assert len(calls) == 4
+
+
 def test_config_without_deployment(tmp_path):
     from app import create_app
 
@@ -295,3 +320,28 @@ def test_pages_render(client):
     assert client.get("/escrow").status_code == 200
     for path in ("/", "/main", "/vote", "/storeMoney", "/transferMoney"):
         assert client.get(path).status_code == 200
+
+
+def test_config_roles_and_sync_use_few_node_round_trips(app, client, chain):
+    """公共节点每次请求要几百毫秒：页面常用的接口必须把请求合并，否则打开一次页面要等好几秒。"""
+    provider = app.extensions["marketplace_chain"].w3.provider
+    counter = {"n": 0}
+    for name in ("make_request", "make_batch_request"):
+        real = getattr(provider, name)
+
+        def counted(*a, _real=real, **k):
+            counter["n"] += 1
+            return _real(*a, **k)
+
+        setattr(provider, name, counted)
+
+    def trips(path):
+        counter["n"] = 0
+        assert client.get(path).status_code == 200
+        return counter["n"]
+
+    client.get("/api/config")                         # 第一次会查一次链 ID、是否已部署、等待期
+    assert trips("/api/config") <= 1                  # 之后只剩一次批量请求
+    assert trips(f"/api/roles/{chain.owner}") <= 1
+    client.post("/api/sync")
+    assert trips("/api/stats") <= 2                   # 同步 = 探测（批量）+ 取日志

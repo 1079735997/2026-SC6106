@@ -65,13 +65,14 @@ def link_payloads(job: Job):
 def sync_chain(client: ChainClient) -> dict:
     """返回 {"latestBlock", "newEvents", "reset"}。节点不可用时抛 ChainUnavailable。"""
     with _LOCK:
-        latest = client.latest_block()
         state = _get_state()
         last = int(state["last_block"]) if "last_block" in state else None
         reset = False
+        # 一次请求取回：最新区块 + 上次同步到的区块的当前哈希
+        latest, latest_hash, last_hash = client.probe(last)
 
         # 节点重启或链被重置：已同步的区块在链上不存在或哈希不同
-        if last is not None and (last > latest or client.block_hash(last) != state.get("last_block_hash")):
+        if last is not None and (last > latest or last_hash != state.get("last_block_hash")):
             reset_chain_data()
             last, reset = None, True
 
@@ -134,7 +135,7 @@ def sync_chain(client: ChainClient) -> dict:
             db.session.flush()
 
             _set_state("last_block", str(latest))
-            _set_state("last_block_hash", client.block_hash(latest))
+            _set_state("last_block_hash", latest_hash)
 
         # 迟到的链下内容也要能回填
         pending = db.session.execute(

@@ -26,6 +26,8 @@ def create_app(test_config=None):
         CONTRACT_NETWORK=os.environ.get("CONTRACT_NETWORK", "localhost"),
         CONTRACTS_DIR=os.environ.get("CONTRACTS_DIR") or os.path.join(app.static_folder, "contracts"),
         LOG_CHUNK_SIZE=int(os.environ.get("LOG_CHUNK_SIZE", "2000")),
+        # 读接口之间的最短同步间隔（秒）。公共节点每次请求要几百毫秒，页面又会同时请求多个接口
+        SYNC_MIN_INTERVAL=float(os.environ.get("SYNC_MIN_INTERVAL", "3")),
     )
     if test_config:
         app.config.update(test_config)

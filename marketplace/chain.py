@@ -1,12 +1,13 @@
 """与区块链交互的薄封装：读取合约状态、读取事件。后端不持有任何私钥，只读。"""
 import json
+import time
 from dataclasses import dataclass
 from pathlib import Path
 
 from eth_utils import event_abi_to_log_topic
 from web3 import Web3
 from web3._utils.events import get_event_data
-from web3.exceptions import ContractLogicError, Web3Exception
+from web3.exceptions import BlockNotFound, ContractLogicError, Web3Exception
 
 # 需要同步的合约事件（角色变更 RoleGranted / RoleRevoked 不入库，名单直接读链上，永远是最新的）
 EVENT_NAMES = [
@@ -64,6 +65,29 @@ class ChainClient:
         self.registry = self.w3.eth.contract(address=registry.address, abi=registry.abi)
         event_abis = [a for a in escrow.abi if a.get("type") == "event" and a["name"] in EVENT_NAMES]
         self._events_by_topic = {bytes(event_abi_to_log_topic(a)): a for a in event_abis}
+        self._cache: dict = {}  # 很少变化的值的缓存：键 -> (过期时间, 值)
+
+    def _cached(self, key: str, ttl: float, fn, keep=lambda value: True):
+        """短时间缓存。每次请求节点要几百毫秒，页面一次要查很多项，所以不变的东西不重复查。"""
+        hit = self._cache.get(key)
+        now = time.monotonic()
+        if hit and hit[0] > now:
+            return hit[1]
+        value = fn()
+        if keep(value):
+            self._cache[key] = (now + ttl, value)
+        return value
+
+    def _batched(self, items):
+        """items: [(构造批量请求的函数, 单独请求的函数)]。
+        一次 HTTP 请求取回全部结果；节点不支持批量或批量失败时，退回逐个请求。"""
+        try:
+            with self.w3.batch_requests() as batch:
+                for make, _ in items:
+                    batch.add(make())
+                return list(self._rpc(batch.execute))
+        except Exception:
+            return [self._rpc(run) for _, run in items]
 
     # ---- 基础 ----
     def _rpc(self, fn):
@@ -85,7 +109,23 @@ class ChainClient:
         return self._rpc(lambda: self.w3.eth.block_number)
 
     def chain_id(self) -> int:
-        return self._rpc(lambda: self.w3.eth.chain_id)
+        return self._cached("chain_id", 30, lambda: self._rpc(lambda: self.w3.eth.chain_id))
+
+    def probe(self, last: int | None):
+        """同步前的探测，一次请求同时取：最新区块（编号和哈希）、上次同步到的区块的当前哈希。
+        返回 (最新编号, 最新哈希, last 区块现在的哈希；last 为空或该区块已不存在则为 None)。"""
+        def block_or_none(n):
+            try:
+                return self.w3.eth.get_block(n)
+            except BlockNotFound:
+                return None
+
+        items = [(lambda: self.w3.eth.get_block("latest"), lambda: self.w3.eth.get_block("latest"))]
+        if last is not None:
+            items.append((lambda: self.w3.eth.get_block(last), lambda: block_or_none(last)))
+        res = self._batched(items)
+        old = res[1] if last is not None else None
+        return int(res[0]["number"]), hx(res[0]["hash"]), (hx(old["hash"]) if old else None)
 
     def block_hash(self, number: int) -> str:
         return hx(self._rpc(lambda: self.w3.eth.get_block(number))["hash"])
@@ -94,7 +134,11 @@ class ChainClient:
         return int(self._rpc(lambda: self.w3.eth.get_block(number))["timestamp"])
 
     def has_code(self) -> bool:
-        return len(self._rpc(lambda: self.w3.eth.get_code(self.escrow_info.address))) > 0
+        return self._cached(
+            "has_code", 30,
+            lambda: len(self._rpc(lambda: self.w3.eth.get_code(self.escrow_info.address))) > 0,
+            keep=bool,  # 只缓存"已部署"；没部署时每次都重新查
+        )
 
     # ---- 合约读取 ----
     def get_job(self, job_id: int):
@@ -118,13 +162,14 @@ class ChainClient:
         """某个账号在合约里的角色（直接读链，登录后前端据此显示不同界面）。"""
         f = self.escrow.functions
         addr = Web3.to_checksum_address(address)
-        admin_role = self._rpc(lambda: f.DEFAULT_ADMIN_ROLE().call())
-        arb_role = self._rpc(lambda: f.ARBITRATOR_ROLE().call())
-        return {
-            "address": addr,
-            "isAdmin": bool(self._rpc(lambda: f.hasRole(admin_role, addr).call())),
-            "isArbitrator": bool(self._rpc(lambda: f.hasRole(arb_role, addr).call())),
-        }
+        # 角色编号是固定值：DEFAULT_ADMIN_ROLE 是 32 个零字节，ARBITRATOR_ROLE 是名字的 keccak 哈希，不用向链查询
+        admin_role = b"\x00" * 32
+        arb_role = bytes(Web3.keccak(text="ARBITRATOR_ROLE"))
+        is_admin, is_arb = self._batched([
+            (lambda: f.hasRole(admin_role, addr), lambda: f.hasRole(admin_role, addr).call()),
+            (lambda: f.hasRole(arb_role, addr), lambda: f.hasRole(arb_role, addr).call()),
+        ])
+        return {"address": addr, "isAdmin": bool(is_admin), "isArbitrator": bool(is_arb)}
 
     def reputation(self, address: str) -> dict:
         t = self._rpc(lambda: self.registry.functions.getStats(Web3.to_checksum_address(address)).call())
@@ -135,14 +180,24 @@ class ChainClient:
             "totalVolumeWei": str(t[3]),
         }
 
+    def review_period(self) -> int:
+        """放款等待期是合约常量，查一次就不会再变。"""
+        return self._cached("review_period", 10**9, lambda: int(self._rpc(lambda: self.escrow.functions.REVIEW_PERIOD().call())))
+
     def admin_info(self) -> dict:
         f = self.escrow.functions
+        admins, arbitrators, fee_bps, fees = self._batched([
+            (lambda: f.admins(), lambda: f.admins().call()),
+            (lambda: f.arbitrators(), lambda: f.arbitrators().call()),
+            (lambda: f.feeBps(), lambda: f.feeBps().call()),
+            (lambda: f.accruedFees(), lambda: f.accruedFees().call()),
+        ])
         return {
-            "admins": list(self._rpc(lambda: f.admins().call())),
-            "arbitrators": list(self._rpc(lambda: f.arbitrators().call())),
-            "feeBps": int(self._rpc(lambda: f.feeBps().call())),
-            "accruedFeesWei": str(self._rpc(lambda: f.accruedFees().call())),
-            "reviewPeriod": int(self._rpc(lambda: f.REVIEW_PERIOD().call())),
+            "admins": list(admins),
+            "arbitrators": list(arbitrators),
+            "feeBps": int(fee_bps),
+            "accruedFeesWei": str(fees),
+            "reviewPeriod": self.review_period(),
         }
 
     # ---- 事件 ----
