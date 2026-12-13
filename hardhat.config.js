@@ -9,6 +9,8 @@ module.exports = {
     version: "0.8.24",
     settings: {
       optimizer: { enabled: true, runs: 200 },
+      // OpenZeppelin 5.x 的 EnumerableSet 用到 mcopy 指令，需要 cancun（Sepolia 已支持）
+      evmVersion: "cancun",
     },
   },
   networks: {

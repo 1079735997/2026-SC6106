@@ -76,9 +76,15 @@ describe("EscrowMarketplace", () => {
     it("初始化参数正确", async () => {
       const { escrow, registry, arbitrator, owner } = await loadFixture(deployFixture);
       expect(await escrow.registry()).to.equal(await registry.getAddress());
-      expect(await escrow.arbitrator()).to.equal(arbitrator.address);
       expect(await escrow.feeBps()).to.equal(FEE_BPS);
-      expect(await escrow.owner()).to.equal(owner.address);
+      // 部署者是管理员；初始仲裁人拿到 ARBITRATOR_ROLE
+      const ADMIN = await escrow.DEFAULT_ADMIN_ROLE();
+      const ARB = await escrow.ARBITRATOR_ROLE();
+      expect(await escrow.hasRole(ADMIN, owner.address)).to.equal(true);
+      expect(await escrow.hasRole(ARB, arbitrator.address)).to.equal(true);
+      expect(await escrow.hasRole(ARB, owner.address)).to.equal(false);
+      expect(await escrow.admins()).to.deep.equal([owner.address]);
+      expect(await escrow.arbitrators()).to.deep.equal([arbitrator.address]);
       expect(await escrow.jobCount()).to.equal(0n);
     });
 
@@ -310,7 +316,7 @@ describe("EscrowMarketplace", () => {
       const { escrow, registry, arbitrator, client, freelancer, jobId } = await loadFixture(disputedJobFixture);
       const fee = (ONE * FEE_BPS) / 10_000n;
       const tx = await escrow.connect(arbitrator).resolveDispute(jobId, true);
-      await expect(tx).to.emit(escrow, "DisputeResolved").withArgs(jobId, freelancer.address, ONE - fee, fee);
+      await expect(tx).to.emit(escrow, "DisputeResolved").withArgs(jobId, freelancer.address, arbitrator.address, ONE - fee, fee);
       await expect(tx).to.changeEtherBalance(freelancer, ONE - fee);
 
       expect((await escrow.getJob(jobId)).status).to.equal(Status.Resolved);
@@ -324,7 +330,7 @@ describe("EscrowMarketplace", () => {
     it("仲裁判发布方胜：全额退款，不收手续费", async () => {
       const { escrow, registry, arbitrator, client, freelancer, jobId } = await loadFixture(disputedJobFixture);
       const tx = await escrow.connect(arbitrator).resolveDispute(jobId, false);
-      await expect(tx).to.emit(escrow, "DisputeResolved").withArgs(jobId, client.address, ONE, 0n);
+      await expect(tx).to.emit(escrow, "DisputeResolved").withArgs(jobId, client.address, arbitrator.address, ONE, 0n);
       await expect(tx).to.changeEtherBalance(client, ONE);
       expect(await escrow.accruedFees()).to.equal(0n);
       expect((await registry.getStats(client.address)).disputesWon).to.equal(1n);
@@ -346,32 +352,102 @@ describe("EscrowMarketplace", () => {
 
     it("仲裁人不能是该任务的当事人", async () => {
       const { escrow, owner, client, freelancer, arbitrator } = await loadFixture(deployFixture);
-      // 把仲裁人换成 client，再让 client 参与的任务进入争议
-      await escrow.connect(owner).setArbitrator(client.address);
+      const ARB = await escrow.ARBITRATOR_ROLE();
+      // 把 client 也设为仲裁人，再让 client 参与的任务进入争议
+      await escrow.connect(owner).grantRole(ARB, client.address);
       const deadline = BigInt(await time.latest()) + BigInt(DAY);
       await escrow.connect(client).createJob(freelancer.address, DESC, deadline, { value: ONE });
       await escrow.connect(freelancer).submitWork(1n, WORK);
       await escrow.connect(client).raiseDispute(1n);
       await expect(escrow.connect(client).resolveDispute(1n, false))
         .to.be.revertedWithCustomError(escrow, "ArbitratorIsParty");
-      // 换回独立仲裁人后可以正常裁决
-      await escrow.connect(owner).setArbitrator(arbitrator.address);
+      await expect(escrow.connect(freelancer).resolveDispute(1n, true))
+        .to.be.revertedWithCustomError(escrow, "NotArbitrator");
+      // 独立仲裁人可以正常裁决
       await escrow.connect(arbitrator).resolveDispute(1n, false);
+    });
+
+    it("任何持有仲裁人角色的账号都能裁决，事件记录是谁裁的", async () => {
+      const { escrow, owner, client, freelancer, arbitrator, treasury } = await loadFixture(submittedJobFixture);
+      const ARB = await escrow.ARBITRATOR_ROLE();
+      await escrow.connect(owner).grantRole(ARB, treasury.address); // 第二位仲裁人
+      await escrow.connect(client).raiseDispute(1n);
+      await expect(escrow.connect(treasury).resolveDispute(1n, true))
+        .to.emit(escrow, "DisputeResolved")
+        .withArgs(1n, freelancer.address, treasury.address, ONE - (ONE * FEE_BPS) / 10_000n, (ONE * FEE_BPS) / 10_000n);
+      // 第一位仲裁人此时不能再裁同一个任务
+      await expect(escrow.connect(arbitrator).resolveDispute(1n, false))
+        .to.be.revertedWithCustomError(escrow, "InvalidStatus").withArgs(Status.Resolved);
+    });
+
+    it("被撤销的仲裁人不能再裁决", async () => {
+      const { escrow, owner, arbitrator, treasury, jobId } = await loadFixture(disputedJobFixture);
+      const ARB = await escrow.ARBITRATOR_ROLE();
+      await escrow.connect(owner).grantRole(ARB, treasury.address);
+      await escrow.connect(owner).revokeRole(ARB, arbitrator.address);
+      await expect(escrow.connect(arbitrator).resolveDispute(jobId, true))
+        .to.be.revertedWithCustomError(escrow, "NotArbitrator");
+      await escrow.connect(treasury).resolveDispute(jobId, true);
     });
   });
 
   describe("管理功能", () => {
-    it("owner 可以改仲裁人和费率，其他人不行，费率有上限", async () => {
+    it("管理员可以改费率，其他人不行，费率有上限", async () => {
       const { escrow, stranger } = await loadFixture(deployFixture);
-      await expect(escrow.connect(stranger).setFeeBps(10)).to.be.revertedWithCustomError(escrow, "OwnableUnauthorizedAccount");
-      await expect(escrow.connect(stranger).setArbitrator(stranger.address)).to.be.revertedWithCustomError(escrow, "OwnableUnauthorizedAccount");
+      await expect(escrow.connect(stranger).setFeeBps(10))
+        .to.be.revertedWithCustomError(escrow, "AccessControlUnauthorizedAccount");
       await expect(escrow.setFeeBps(501)).to.be.revertedWithCustomError(escrow, "FeeTooHigh");
-      await expect(escrow.setArbitrator(ethers.ZeroAddress)).to.be.revertedWithCustomError(escrow, "ZeroAddress");
-
       await expect(escrow.setFeeBps(250)).to.emit(escrow, "FeeChanged").withArgs(250n);
-      await expect(escrow.setArbitrator(stranger.address)).to.emit(escrow, "ArbitratorChanged").withArgs(stranger.address);
       expect(await escrow.feeBps()).to.equal(250n);
-      expect(await escrow.arbitrator()).to.equal(stranger.address);
+    });
+
+    it("只有管理员能增减仲裁人；零地址被拒绝；名单可查询", async () => {
+      const { escrow, owner, stranger, arbitrator, treasury } = await loadFixture(deployFixture);
+      const ARB = await escrow.ARBITRATOR_ROLE();
+      await expect(escrow.connect(stranger).grantRole(ARB, stranger.address))
+        .to.be.revertedWithCustomError(escrow, "AccessControlUnauthorizedAccount");
+      // 仲裁人自己也不能随意扩权
+      await expect(escrow.connect(arbitrator).grantRole(ARB, stranger.address))
+        .to.be.revertedWithCustomError(escrow, "AccessControlUnauthorizedAccount");
+      await expect(escrow.connect(owner).grantRole(ARB, ethers.ZeroAddress))
+        .to.be.revertedWithCustomError(escrow, "ZeroAddress");
+
+      await expect(escrow.connect(owner).grantRole(ARB, treasury.address))
+        .to.emit(escrow, "RoleGranted").withArgs(ARB, treasury.address, owner.address);
+      expect(await escrow.arbitrators()).to.deep.equal([arbitrator.address, treasury.address]);
+      await expect(escrow.connect(owner).revokeRole(ARB, arbitrator.address))
+        .to.emit(escrow, "RoleRevoked").withArgs(ARB, arbitrator.address, owner.address);
+      expect(await escrow.arbitrators()).to.deep.equal([treasury.address]);
+    });
+
+    it("永远保留至少一名仲裁人和一名管理员", async () => {
+      const { escrow, owner, arbitrator, treasury } = await loadFixture(deployFixture);
+      const ARB = await escrow.ARBITRATOR_ROLE();
+      const ADMIN = await escrow.DEFAULT_ADMIN_ROLE();
+      // 最后一名仲裁人不能被撤销，也不能自己放弃
+      await expect(escrow.connect(owner).revokeRole(ARB, arbitrator.address))
+        .to.be.revertedWithCustomError(escrow, "LastArbitrator");
+      await expect(escrow.connect(arbitrator).renounceRole(ARB, arbitrator.address))
+        .to.be.revertedWithCustomError(escrow, "LastArbitrator");
+      // 最后一名管理员不能放弃
+      await expect(escrow.connect(owner).renounceRole(ADMIN, owner.address))
+        .to.be.revertedWithCustomError(escrow, "LastAdmin");
+      // 先交接再离开：新增管理员后，原管理员可以放弃
+      await escrow.connect(owner).grantRole(ADMIN, treasury.address);
+      await escrow.connect(owner).renounceRole(ADMIN, owner.address);
+      expect(await escrow.admins()).to.deep.equal([treasury.address]);
+      // 对没有该角色的账号撤销是无害的空操作，不会误报
+      await escrow.connect(treasury).revokeRole(ARB, owner.address);
+    });
+
+    it("管理员无法动用托管资金：合约里没有任何函数能把任务金额转给管理员", async () => {
+      const { escrow, owner } = await loadFixture(submittedJobFixture);
+      // 提取手续费只能取 accruedFees；此时没有手续费
+      await expect(escrow.connect(owner).withdrawFees(owner.address)).to.be.revertedWithCustomError(escrow, "NoFees");
+      // 管理员不是当事人，不能确认放款或退款
+      await expect(escrow.connect(owner).approveWork(1n)).to.be.revertedWithCustomError(escrow, "NotClient");
+      await expect(escrow.connect(owner).refundExpired(1n)).to.be.revertedWithCustomError(escrow, "NotClient");
+      expect(await ethers.provider.getBalance(await escrow.getAddress())).to.equal(ONE);
     });
 
     it("提取手续费：金额正确、清零、权限、空提取", async () => {
@@ -381,7 +457,7 @@ describe("EscrowMarketplace", () => {
       await escrow.connect(client).approveWork(1n);
       const fee = (ONE * FEE_BPS) / 10_000n;
 
-      await expect(escrow.connect(stranger).withdrawFees(treasury.address)).to.be.revertedWithCustomError(escrow, "OwnableUnauthorizedAccount");
+      await expect(escrow.connect(stranger).withdrawFees(treasury.address)).to.be.revertedWithCustomError(escrow, "AccessControlUnauthorizedAccount");
       await expect(escrow.withdrawFees(ethers.ZeroAddress)).to.be.revertedWithCustomError(escrow, "ZeroAddress");
       const tx = await escrow.withdrawFees(treasury.address);
       await expect(tx).to.emit(escrow, "FeesWithdrawn").withArgs(treasury.address, fee);

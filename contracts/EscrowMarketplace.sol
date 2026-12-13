@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.20;
 
-import {Ownable} from "@openzeppelin/contracts/access/Ownable.sol";
+import {AccessControlEnumerable} from "@openzeppelin/contracts/access/extensions/AccessControlEnumerable.sol";
 import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
 import {IReputationRegistry} from "./interfaces/IReputationRegistry.sol";
 
@@ -18,10 +18,15 @@ import {IReputationRegistry} from "./interfaces/IReputationRegistry.sol";
 /// 资金安全要点：
 ///   * 先改状态、后转账（checks-effects-interactions），并加 ReentrancyGuard。
 ///   * 发布方不响应时，接单方在 REVIEW_PERIOD 后可自行领取，避免资金被无限期冻结。
-///   * 仲裁人不能是该任务的任何一方。
+///   * 仲裁人是一个“角色”（ARBITRATOR_ROLE），可以授予多个账号；管理员只能增减仲裁人，
+///     不能动用任何托管资金。仲裁人不能是该任务的任何一方。
+///   * 合约永远至少保留一名管理员和一名仲裁人，避免争议无人可裁、合约无人可管。
 ///   * 合约没有 receive/fallback，不接受直接转入的 ETH。
 ///   * 合约余额 = 所有未结束任务的托管金额 + accruedFees。
-contract EscrowMarketplace is Ownable, ReentrancyGuard {
+contract EscrowMarketplace is AccessControlEnumerable, ReentrancyGuard {
+    /// @notice 仲裁人角色；DEFAULT_ADMIN_ROLE（管理员）负责授予 / 撤销
+    bytes32 public constant ARBITRATOR_ROLE = keccak256("ARBITRATOR_ROLE");
+
     enum Status {
         None,       // 0 任务不存在
         Funded,     // 1 资金已托管，等待交付
@@ -50,7 +55,6 @@ contract EscrowMarketplace is Ownable, ReentrancyGuard {
     uint256 private constant BPS = 10_000;
 
     IReputationRegistry public immutable registry;
-    address public arbitrator;
     uint256 public feeBps;
     uint256 public accruedFees;
     uint256 public jobCount;
@@ -69,8 +73,13 @@ contract EscrowMarketplace is Ownable, ReentrancyGuard {
     event PaymentReleased(uint256 indexed jobId, address indexed freelancer, uint256 payout, uint256 fee);
     event JobRefunded(uint256 indexed jobId, address indexed client, uint256 amount);
     event DisputeRaised(uint256 indexed jobId, address indexed by);
-    event DisputeResolved(uint256 indexed jobId, address indexed winner, uint256 payout, uint256 fee);
-    event ArbitratorChanged(address indexed arbitrator);
+    event DisputeResolved(
+        uint256 indexed jobId,
+        address indexed winner,
+        address indexed arbitrator,
+        uint256 payout,
+        uint256 fee
+    );
     event FeeChanged(uint256 feeBps);
     event FeesWithdrawn(address indexed to, uint256 amount);
 
@@ -92,13 +101,19 @@ contract EscrowMarketplace is Ownable, ReentrancyGuard {
     error FeeTooHigh();
     error NoFees();
     error TransferFailed();
+    error LastAdmin();
+    error LastArbitrator();
 
-    constructor(address registry_, address arbitrator_, uint256 feeBps_) Ownable(msg.sender) {
+    /// @param registry_ 信誉合约地址
+    /// @param arbitrator_ 第一位仲裁人；部署者成为管理员，之后可再授予更多仲裁人
+    /// @param feeBps_ 平台手续费（基点）
+    constructor(address registry_, address arbitrator_, uint256 feeBps_) {
         if (registry_ == address(0) || arbitrator_ == address(0)) revert ZeroAddress();
         if (feeBps_ > MAX_FEE_BPS) revert FeeTooHigh();
         registry = IReputationRegistry(registry_);
-        arbitrator = arbitrator_;
         feeBps = feeBps_;
+        _grantRole(DEFAULT_ADMIN_ROLE, msg.sender);
+        _grantRole(ARBITRATOR_ROLE, arbitrator_);
     }
 
     // ------------------------------------------------------------------
@@ -206,7 +221,7 @@ contract EscrowMarketplace is Ownable, ReentrancyGuard {
     /// @notice 仲裁人裁决：freelancerWins=true 放款给接单方（收手续费），否则全额退给发布方
     function resolveDispute(uint256 jobId, bool freelancerWins) external nonReentrant {
         Job storage job = _getJob(jobId);
-        if (msg.sender != arbitrator) revert NotArbitrator();
+        if (!hasRole(ARBITRATOR_ROLE, msg.sender)) revert NotArbitrator();
         if (msg.sender == job.client || msg.sender == job.freelancer) revert ArbitratorIsParty();
         if (job.status != Status.Disputed) revert InvalidStatus(job.status);
 
@@ -230,7 +245,7 @@ contract EscrowMarketplace is Ownable, ReentrancyGuard {
         }
 
         registry.recordDispute(winner, loser);
-        emit DisputeResolved(jobId, winner, payout, fee);
+        emit DisputeResolved(jobId, winner, msg.sender, payout, fee);
         _send(winner, payout);
     }
 
@@ -238,20 +253,28 @@ contract EscrowMarketplace is Ownable, ReentrancyGuard {
     // 管理功能
     // ------------------------------------------------------------------
 
-    function setArbitrator(address arbitrator_) external onlyOwner {
-        if (arbitrator_ == address(0)) revert ZeroAddress();
-        arbitrator = arbitrator_;
-        emit ArbitratorChanged(arbitrator_);
+    /// @notice 当前所有仲裁人。授予 / 撤销用 grantRole / revokeRole(ARBITRATOR_ROLE, 账号)，仅管理员可调用
+    function arbitrators() external view returns (address[] memory list) {
+        uint256 n = getRoleMemberCount(ARBITRATOR_ROLE);
+        list = new address[](n);
+        for (uint256 i = 0; i < n; i++) list[i] = getRoleMember(ARBITRATOR_ROLE, i);
+    }
+
+    /// @notice 当前所有管理员
+    function admins() external view returns (address[] memory list) {
+        uint256 n = getRoleMemberCount(DEFAULT_ADMIN_ROLE);
+        list = new address[](n);
+        for (uint256 i = 0; i < n; i++) list[i] = getRoleMember(DEFAULT_ADMIN_ROLE, i);
     }
 
     /// @notice 只影响之后完成的任务；已创建任务按放款时的费率计算
-    function setFeeBps(uint256 feeBps_) external onlyOwner {
+    function setFeeBps(uint256 feeBps_) external onlyRole(DEFAULT_ADMIN_ROLE) {
         if (feeBps_ > MAX_FEE_BPS) revert FeeTooHigh();
         feeBps = feeBps_;
         emit FeeChanged(feeBps_);
     }
 
-    function withdrawFees(address to) external onlyOwner nonReentrant {
+    function withdrawFees(address to) external onlyRole(DEFAULT_ADMIN_ROLE) nonReentrant {
         if (to == address(0)) revert ZeroAddress();
         uint256 amount = accruedFees;
         if (amount == 0) revert NoFees();
@@ -271,6 +294,20 @@ contract EscrowMarketplace is Ownable, ReentrancyGuard {
     // ------------------------------------------------------------------
     // 内部函数
     // ------------------------------------------------------------------
+
+    function _grantRole(bytes32 role, address account) internal override returns (bool) {
+        if (account == address(0)) revert ZeroAddress();
+        return super._grantRole(role, account);
+    }
+
+    /// @dev 不允许撤销（含主动放弃）最后一名管理员或最后一名仲裁人
+    function _revokeRole(bytes32 role, address account) internal override returns (bool) {
+        if (hasRole(role, account) && getRoleMemberCount(role) == 1) {
+            if (role == DEFAULT_ADMIN_ROLE) revert LastAdmin();
+            if (role == ARBITRATOR_ROLE) revert LastArbitrator();
+        }
+        return super._revokeRole(role, account);
+    }
 
     function _getJob(uint256 jobId) private view returns (Job storage job) {
         job = _jobs[jobId];
