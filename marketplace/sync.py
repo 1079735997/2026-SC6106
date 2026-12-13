@@ -7,6 +7,12 @@ from .models import ChainEvent, Job, Payload, SyncState, db
 
 _LOCK = threading.Lock()
 
+# 公共节点背后有多台机器，区块高度会差几个区块；每次同步往回多读这么多个区块（事件按 tx_hash+log_index 去重，所以安全），
+# 这样某次读漏了的事件下一次还能补上。
+RESCAN_BLOCKS = 30
+# 这些状态的任务还会变化（1 Funded、2 Submitted、4 Disputed），每次同步都以链上为准重读一遍
+OPEN_STATUSES = (1, 2, 4)
+
 
 def jsonable(value):
     """事件参数转成可存 JSON 的形式：整数 -> 字符串，bytes -> 0x 十六进制。"""
@@ -76,17 +82,20 @@ def sync_chain(client: ChainClient) -> dict:
             reset_chain_data()
             last, reset = None, True
 
-        start = client.escrow_info.deploy_block if last is None else last + 1
+        deploy_block = client.escrow_info.deploy_block
+        start = deploy_block if last is None else max(deploy_block, last + 1 - RESCAN_BLOCKS)
         new_events = 0
-        if start <= latest:
-            events = client.get_events(start, latest)
-            ts_cache: dict[int, int] = {}
-            touched: set[int] = set()
+        ts_cache: dict[int, int] = {}
 
-            def ts(block: int) -> int:
-                if block not in ts_cache:
-                    ts_cache[block] = client.block_timestamp(block)
-                return ts_cache[block]
+        def ts(block: int) -> int:
+            if block not in ts_cache:
+                ts_cache[block] = client.block_timestamp(block)
+            return ts_cache[block]
+
+        # 没有新区块就不再读事件（省一次请求）；有新区块时回看 RESCAN_BLOCKS 个区块
+        if last is None or latest > last:
+            events = client.get_events(start, latest)
+            touched: set[int] = set()
 
             for ev in events:
                 exists = db.session.execute(
@@ -117,25 +126,48 @@ def sync_chain(client: ChainClient) -> dict:
             created = {
                 int(e["args"]["jobId"]): e for e in events if e["name"] == "JobCreated"
             }
-            for job_id in touched:
-                chain_job = client.get_job(job_id)
-                if chain_job is None:
-                    continue
-                job = db.session.get(Job, job_id)
-                if job is None:
-                    ce = created.get(job_id)
-                    job = Job(id=job_id, **chain_job)
-                    if ce is not None:
-                        job.tx_hash = ce["tx_hash"]
-                        job.created_at = ts(ce["block"])
-                    db.session.add(job)
-                else:
-                    for k, v in chain_job.items():
-                        setattr(job, k, v)
-            db.session.flush()
-
             _set_state("last_block", str(latest))
             _set_state("last_block_hash", latest_hash)
+        else:
+            events, created, touched = [], {}, set()
+
+        # 以链上当前状态为准刷新：本次事件涉及的任务 + 所有还没结束的任务
+        # （后者用来补上"事件漏读、或读到了稍旧节点上的旧状态"的情况）
+        open_ids = set(
+            db.session.execute(db.select(Job.id).where(Job.status.in_(OPEN_STATUSES))).scalars()
+        )
+        # 有事件却还没有任务记录的（比如创建时读到的节点还没看到这个任务），也要补读
+        known = set(db.session.execute(db.select(Job.id)).scalars())
+        open_ids |= {
+            j for j in db.session.execute(db.select(ChainEvent.job_id).distinct()).scalars()
+            if j is not None and j not in known
+        }
+        created.update(
+            {
+                int(json.loads(e.args)["jobId"]): {"tx_hash": e.tx_hash, "block": e.block_number}
+                for e in db.session.execute(
+                    db.select(ChainEvent).where(ChainEvent.name == "JobCreated")
+                ).scalars()
+                if int(json.loads(e.args)["jobId"]) in open_ids and int(json.loads(e.args)["jobId"]) not in created
+            }
+        )
+        chain_jobs = client.get_jobs(touched | open_ids)
+        for job_id in touched | open_ids:
+            chain_job = chain_jobs.get(job_id)
+            if chain_job is None:
+                continue
+            job = db.session.get(Job, job_id)
+            if job is None:
+                ce = created.get(job_id)
+                job = Job(id=job_id, **chain_job)
+                if ce is not None:
+                    job.tx_hash = ce["tx_hash"]
+                    job.created_at = ts(ce["block"])
+                db.session.add(job)
+            else:
+                for k, v in chain_job.items():
+                    setattr(job, k, v)
+        db.session.flush()
 
         # 迟到的链下内容也要能回填
         pending = db.session.execute(

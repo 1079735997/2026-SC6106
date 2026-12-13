@@ -282,6 +282,54 @@ def test_sync_is_incremental_and_idempotent(chain, client):
     assert len(client.get("/api/jobs").get_json()["jobs"]) == 1
 
 
+def test_sync_heals_after_lagging_public_node(app, chain, client, monkeypatch):
+    """公共节点背后有多台机器、区块高度不一致：某次同步读漏了新事件、读到旧的任务状态，
+    之后的同步必须能补上（以前会永远停在旧状态，页面一直显示 Funded）。"""
+    job_id, deadline = create_job(chain, client)
+    assert client.post("/api/sync").get_json()["newEvents"] == 1
+    assert client.get(f"/api/jobs/{job_id}").get_json()["job"]["statusLabel"] == "Funded"
+
+    chain.increase_time(8 * 86400)
+    chain.send(chain.escrow.functions.refundExpired(job_id), chain.client)  # 链上已退款
+
+    chain_client = app.extensions["marketplace_chain"]
+    real_events, real_jobs = chain_client.get_events, chain_client.get_jobs
+    # 模拟落后的节点：看不到刚发生的事件，读任务也返回旧状态
+    monkeypatch.setattr(chain_client, "get_events", lambda a, b: [])
+    stale = real_jobs([job_id])
+    stale[job_id]["status"] = 1
+    monkeypatch.setattr(chain_client, "get_jobs", lambda ids: {i: dict(stale[i]) for i in ids if i in stale})
+    client.post("/api/sync")
+    assert client.get(f"/api/jobs/{job_id}").get_json()["job"]["statusLabel"] == "Funded"  # 此时确实是旧的
+
+    # 节点追上之后，下一次同步必须自己补上，而不是永远卡住
+    monkeypatch.setattr(chain_client, "get_events", real_events)
+    monkeypatch.setattr(chain_client, "get_jobs", real_jobs)
+    chain.send(chain.escrow.functions.createJob(chain.freelancer, prepare(client, address=chain.client),
+               chain.w3.eth.get_block("latest")["timestamp"] + 86400), chain.client, ONE // 10)  # 链前进一个区块
+    r = client.post("/api/sync").get_json()
+    detail = client.get(f"/api/jobs/{job_id}").get_json()
+    assert detail["job"]["statusLabel"] == "Refunded"
+    assert [e["name"] for e in detail["events"]] == ["JobCreated", "JobRefunded"]
+    assert r["newEvents"] >= 1
+
+
+def test_open_job_status_is_refreshed_even_without_new_blocks(app, chain, client, monkeypatch):
+    """读任务时拿到旧状态、之后链上也没有新区块：下一次同步仍要把状态读对。"""
+    job_id, _ = create_job(chain, client)
+    client.post("/api/sync")
+    chain_client = app.extensions["marketplace_chain"]
+    real_jobs = chain_client.get_jobs
+    submit(chain, client, job_id)
+    stale = real_jobs([job_id]); stale[job_id]["status"] = 1
+    monkeypatch.setattr(chain_client, "get_jobs", lambda ids: {i: dict(stale[i]) for i in ids if i in stale})
+    client.post("/api/sync")
+    assert client.get(f"/api/jobs/{job_id}").get_json()["job"]["statusLabel"] == "Funded"
+    monkeypatch.setattr(chain_client, "get_jobs", real_jobs)
+    client.post("/api/sync")  # 没有新区块
+    assert client.get(f"/api/jobs/{job_id}").get_json()["job"]["statusLabel"] == "Submitted"
+
+
 def test_chain_reset_is_detected(chain, client):
     """本地链重启 / 回滚后，旧缓存必须被清掉，不能显示已经不存在的任务。"""
     old_id, _ = create_job(chain, client)

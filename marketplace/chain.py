@@ -141,12 +141,8 @@ class ChainClient:
         )
 
     # ---- 合约读取 ----
-    def get_job(self, job_id: int):
-        """返回链上任务；不存在返回 None。"""
-        try:
-            t = self._rpc(lambda: self.escrow.functions.getJob(job_id).call())
-        except ContractLogicError:
-            return None
+    @staticmethod
+    def _job_dict(t) -> dict:
         return {
             "client": t[0].lower(),
             "freelancer": t[1].lower(),
@@ -157,6 +153,28 @@ class ChainClient:
             "description_hash": hx(t[6]),
             "work_hash": hx(t[7]),
         }
+
+    def get_job(self, job_id: int):
+        """返回链上任务；不存在返回 None。"""
+        try:
+            t = self._rpc(lambda: self.escrow.functions.getJob(job_id).call())
+        except ContractLogicError:
+            return None
+        return self._job_dict(t)
+
+    def get_jobs(self, job_ids):
+        """一次请求读取多个任务，返回 {id: 任务字典}；不存在的任务不在结果里。"""
+        ids = list(job_ids)
+        if not ids:
+            return {}
+        f = self.escrow.functions
+        try:
+            rows = self._batched([
+                ((lambda i=i: f.getJob(i)), (lambda i=i: f.getJob(i).call())) for i in ids
+            ])
+        except ContractLogicError:  # 其中有不存在的任务：退回逐个读取
+            return {i: j for i in ids if (j := self.get_job(i)) is not None}
+        return {i: self._job_dict(t) for i, t in zip(ids, rows)}
 
     def roles(self, address: str) -> dict:
         """某个账号在合约里的角色（直接读链，登录后前端据此显示不同界面）。"""
