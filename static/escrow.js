@@ -5,8 +5,11 @@ const ERROR_HINTS = {
     NotClient: "Only the client of this job can do that.",
     NotFreelancer: "Only the freelancer of this job can do that.",
     NotParty: "Only the client or the freelancer can do that.",
-    NotArbitrator: "Only the arbitrator can rule on disputes.",
-    ArbitratorIsParty: "The arbitrator cannot be a party to the job.",
+    NotArbitrator: "Only an account with the arbitrator role can rule on disputes.",
+    ArbitratorIsParty: "An arbitrator cannot rule on a job they are a party to. Switch to another arbitrator account.",
+    AccessControlUnauthorizedAccount: "Only an admin can do that. Switch to the admin account in your wallet.",
+    LastArbitrator: "At least one arbitrator must remain. Add another arbitrator first.",
+    LastAdmin: "At least one admin must remain.",
     ZeroAmount: "The payment must be greater than zero.",
     ZeroAddress: "An address is missing.",
     SelfDealing: "You cannot hire yourself.",
@@ -27,6 +30,7 @@ let lastJobsSignature = ""; // 数据没变时不重新渲染，避免打断用�
 
 const state = {
     cfg: null,          // /api/config
+    roles: { isAdmin: false, isArbitrator: false }, // 当前账号在合约里的角色（读链上，不是前端自己判断）
     web3: null,
     contract: null,
     account: null,
@@ -105,8 +109,9 @@ function updateWalletUi() {
     const badges = $("role-badges");
     badges.replaceChildren();
     if (connected && state.cfg) {
-        if (same(state.account, state.cfg.owner)) badges.append(el("span", { class: "badge owner" }, "Owner"));
-        if (same(state.account, state.cfg.arbitrator)) badges.append(el("span", { class: "badge arb" }, "Arbitrator"));
+        if (state.roles.isAdmin) badges.append(el("span", { class: "badge owner" }, "Admin"));
+        if (state.roles.isArbitrator) badges.append(el("span", { class: "badge arb" }, "Arbitrator"));
+        if (!state.roles.isAdmin && !state.roles.isArbitrator) badges.append(el("span", { class: "badge" }, "User"));
     }
 
     const warn = $("network-warning");
@@ -119,7 +124,7 @@ function updateWalletUi() {
     }
 
     $("create-btn").disabled = !(connected && isOnRightChain()) || state.busy;
-    $("admin-panel").hidden = !(connected && state.cfg && same(state.account, state.cfg.owner));
+    $("admin-panel").hidden = !(connected && state.cfg && state.roles.isAdmin);
 }
 
 async function connectWallet() {
@@ -137,14 +142,32 @@ async function connectWallet() {
 }
 
 async function setAccount(account) {
+    await readWalletChain();   // 先读钱包所在链，再设账号，避免别处刷新界面时看到"已连接但链未知"的中间状态
     state.account = account || null;
-    await readWalletChain();
+    state.roles = { isAdmin: false, isArbitrator: false }; // 换账号后先按普通用户显示，等链上角色读回来再更新
     if (state.account && state.cfg && state.cfg.contractDeployed) {
         state.web3 = new window.Web3(window.ethereum);
         state.contract = new state.web3.eth.Contract(state.cfg.escrow.abi, state.cfg.escrow.address);
     }
-    updateWalletUi();
+    await loadRoles();
     await Promise.all([loadReputation(), loadAdmin(), loadJobs()]);
+}
+
+// 角色只存在链上：切换 MetaMask 账号后，重新读取这个账号是管理员、仲裁人还是普通用户
+let roleSeq = 0;
+async function loadRoles() {
+    const seq = ++roleSeq;
+    const account = state.account;
+    let roles = { isAdmin: false, isArbitrator: false };
+    if (account && state.cfg && state.cfg.contractDeployed) {
+        try {
+            const r = await api(`/api/roles/${account}`);
+            roles = { isAdmin: !!r.isAdmin, isArbitrator: !!r.isArbitrator };
+        } catch (_) { /* 节点暂时不可用时按普通用户显示，链上权限不受影响 */ }
+    }
+    if (seq !== roleSeq || account !== state.account) return; // 期间已切换账号或有更新的请求
+    state.roles = roles;
+    updateWalletUi();
 }
 
 async function switchNetwork() {
@@ -185,6 +208,7 @@ async function runTx(label, makeTx) {
         const receipt = await makeTx();
         showMessage(`${label}: confirmed (tx ${short(receipt.transactionHash)}).`, "success");
         await api("/api/sync", { method: "POST" }).catch(() => {});
+        await loadRoles();
         await Promise.all([loadJobs(), loadStats(), loadReputation(), loadAdmin()]);
         return true;
     } catch (error) {
@@ -243,7 +267,7 @@ function actionsFor(job) {
     const me = state.account;
     const isClient = same(me, job.client);
     const isFreelancer = same(me, job.freelancer);
-    const isArbiter = same(me, state.cfg && state.cfg.arbitrator) && !isClient && !isFreelancer;
+    const isArbiter = state.roles.isArbitrator && !isClient && !isFreelancer;
     const now = Math.floor(Date.now() / 1000);
     const out = [];
     if (!me) return out;
@@ -413,7 +437,7 @@ async function loadJobs() {
         if (!data.synced) showMessage("The blockchain node is not reachable; showing the last synced data.", "error");
 
         // 按钮是否可用取决于当前时间，所以把“分钟”也算进签名
-        const signature = JSON.stringify([state.account, state.filter, data.jobs, state.cfg && state.cfg.arbitrator, Math.floor(Date.now() / 60000)]);
+        const signature = JSON.stringify([state.account, state.filter, data.jobs, state.roles, Math.floor(Date.now() / 60000)]);
         if (signature === lastJobsSignature) return;
         lastJobsSignature = signature;
 
@@ -474,16 +498,40 @@ async function loadReputation() {
 }
 
 async function loadAdmin() {
-    if (!state.account || !state.cfg || !same(state.account, state.cfg.owner)) return;
+    if (!state.account || !state.cfg || !state.roles.isAdmin) return;
     try {
         const cfg = await api("/api/config");
         state.cfg = cfg;
         const fees = window.Web3.utils.fromWei(cfg.accruedFeesWei, "ether");
         $("admin-info").textContent = `Platform fee: ${cfg.feeBps / 100}% · Accrued fees: ${fees} ETH`;
         $("withdraw-btn").disabled = state.busy || cfg.accruedFeesWei === "0";
+        renderArbitrators(cfg.arbitrators);
     } catch (error) {
         $("admin-info").textContent = describeError(error);
     }
+}
+
+function renderArbitrators(list) {
+    const box = $("arbitrator-list");
+    box.replaceChildren(...list.map((addr) => {
+        const remove = el("button", { type: "button", class: "btn small", "data-tx": "1" }, "Remove");
+        remove.disabled = state.busy || list.length <= 1; // 合约也不允许删掉最后一位
+        remove.title = list.length <= 1 ? "At least one arbitrator must remain" : "";
+        remove.addEventListener("click", () => changeArbitrator(addr, false));
+        return el("li", {}, el("span", { class: "mono", title: addr }, short(addr)), same(addr, state.account) ? " (you)" : "", " ", remove);
+    }));
+}
+
+async function changeArbitrator(address, grant) {
+    if (!window.Web3.utils.isAddress(address)) return showMessage("Arbitrator address is not valid.", "error");
+    const verb = grant ? "Grant" : "Revoke";
+    if (!window.confirm(`${verb} the arbitrator role ${grant ? "to" : "from"} ${address}?`)) return;
+    const ok = await runTx(`${verb} arbitrator`, async () => {
+        const role = await state.contract.methods.ARBITRATOR_ROLE().call();
+        const method = grant ? "grantRole" : "revokeRole";
+        return state.contract.methods[method](role, address).send({ from: state.account });
+    });
+    if (ok && grant) $("arbitrator-input").value = "";
 }
 
 async function withdrawFees() {
@@ -511,6 +559,7 @@ async function init() {
     $("switch-btn").addEventListener("click", switchNetwork);
     $("create-form").addEventListener("submit", createJob);
     $("withdraw-btn").addEventListener("click", withdrawFees);
+    $("grant-arbitrator-btn").addEventListener("click", () => changeArbitrator($("arbitrator-input").value.trim(), true));
     $("refresh-btn").addEventListener("click", () => Promise.all([loadJobs(), loadStats()]));
     document.querySelectorAll(".chip[data-filter]").forEach((chip) =>
         chip.addEventListener("click", () => {
@@ -543,6 +592,7 @@ async function init() {
 
     setInterval(() => {
         if (document.hidden || state.busy || isEditing()) return;
+        loadRoles();
         loadJobs();
         loadStats();
     }, 15000);

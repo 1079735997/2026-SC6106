@@ -64,9 +64,16 @@
                 <div id="reputation" class="hint">Connect your wallet to see your on-chain reputation.</div>
             </section>
             <section class="panel" id="admin-panel" hidden aria-labelledby="admin-title">
-                <h2 id="admin-title">Owner tools</h2>
+                <h2 id="admin-title">Admin tools</h2>
                 <div id="admin-info" class="hint"></div>
                 <button type="button" id="withdraw-btn" class="btn">Withdraw fees</button>
+                <h3 class="sub">Arbitrators</h3>
+                <p class="hint">Any account with this role can rule on disputes (except on its own jobs). Admins can add or remove arbitrators but can never touch locked funds.</p>
+                <ul id="arbitrator-list" class="arb-list"></ul>
+                <div class="arb-add">
+                    <input id="arbitrator-input" type="text" placeholder="0x… new arbitrator" autocomplete="off" spellcheck="false">
+                    <button type="button" id="grant-arbitrator-btn" class="btn" data-tx="1">Add</button>
+                </div>
             </section>
         </aside>
     </div>

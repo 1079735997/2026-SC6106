@@ -95,12 +95,13 @@ erDiagram
 | 方法和路径 | 说明 |
 |---|---|
 | `GET /api/health` | 服务状态、合约是否配置、节点是否在线 |
-| `GET /api/config` | 链 ID、合约地址和 ABI、owner、仲裁人、手续费、等待期；节点离线或合约未部署时有对应标记 |
+| `GET /api/config` | 链 ID、合约地址和 ABI、管理员名单 `admins`、仲裁人名单 `arbitrators`、手续费、等待期；节点离线或合约未部署时有对应标记 |
 | `POST /api/jobs/prepare` | 上链前登记任务描述 `{title, description, address?}`，返回 `descriptionHash` |
 | `POST /api/jobs/<id>/delivery/prepare` | 提交成果前登记交付说明 `{note, address}`，返回 `workHash`；只有该任务的接单方、且任务处于 Funded 状态时允许 |
 | `POST /api/sync` | 立即从链上同步一次，返回 `{latestBlock, newEvents, reset}` |
 | `GET /api/jobs` | 任务列表（新的在前，最多 200 条）。可选参数：`client`、`freelancer`、`participant`（地址，大小写不敏感）、`status`（名称或数字） |
 | `GET /api/jobs/<id>` | 单个任务及其事件历史 |
+| `GET /api/roles/<address>` | 该账号在合约里的角色 `{isAdmin, isArbitrator}`，直接读链上；后端不能授予或撤销角色 |
 | `GET /api/reputation/<address>` | 读取链上信誉：完成数、成交额、争议胜负 |
 | `GET /api/stats` | 平台指标：任务数、各状态数量、总托管额、已放款金额、争议率、平均放款耗时 |
 

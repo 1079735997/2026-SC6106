@@ -114,3 +114,10 @@ textarea { resize: vertical; }
 .history li { margin: 2px 0; }
 .history ul { margin: 0; padding-left: 18px; }
 .rep-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+
+/* 管理员面板：仲裁人名单 */
+h3.sub { font-size: 14px; margin: 16px 0 4px; }
+.arb-list { list-style: none; padding: 0; margin: 8px 0; display: grid; gap: 6px; }
+.arb-list li { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.arb-add { display: flex; gap: 8px; }
+.arb-add input { flex: 1; min-width: 0; }

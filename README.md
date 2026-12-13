@@ -58,12 +58,16 @@ flask --app app run
 
 | 账户 | 角色 |
 |---|---|
-| #0 | 部署者 / 合约 owner（可提取手续费） |
-| #1 | 仲裁人 |
+| #0 | 部署者 / 管理员（可提取手续费，可增减仲裁人） |
+| #1 | 仲裁人（部署时授予） |
 | #2 | 发布方 |
 | #3 | 接单方 |
 
-> 仲裁人不能是任务的当事人，所以不要用 #1 发布或接单。
+页面按**当前连接的账号**决定你是什么角色：在 MetaMask 里切换账号并刷新，顶部标签会变成 Admin / Arbitrator / User，
+管理员会多出"Admin tools"面板（提取手续费、授予或撤销仲裁人），仲裁人在争议任务上会看到裁决按钮。
+角色保存在合约里（`AccessControl`），页面只是读取，不是前端自己判断。
+
+> 仲裁人不能裁决自己参与的任务；合约始终保留至少一名管理员和一名仲裁人。
 
 > 每次重启 `hardhat node` 后，需要重新部署，并在 MetaMask 的 设置 → 高级 → "清除活动和 nonce 数据" 里重置账户，
 > 否则会出现 nonce 错误。后端会自动检测到链被重置并清理旧缓存。
@@ -92,9 +96,31 @@ flask --app app sync       # 手动从链上同步一次
 flask --app app reset-db   # 清空任务/事件缓存（链下内容保留）
 ```
 
+## 角色与权限（谁是管理员 / 仲裁人，怎么改）
+
+角色保存在 `EscrowMarketplace` 合约里，对应的是**钱包地址**，不是服务器上的账号。页面只是读取链上结果。
+
+| 角色 | 怎么确定 | 怎么修改 |
+|---|---|---|
+| 管理员 `DEFAULT_ADMIN_ROLE` | 部署时：部署者自动成为管理员；设置 `ADMIN_ADDRESS` 则部署完成后移交给该地址（`scripts/deploy.js`） | 现任管理员对合约调用 `grantRole(DEFAULT_ADMIN_ROLE, 新地址)`，再由旧管理员 `renounceRole`。合约始终至少保留一名管理员 |
+| 仲裁人 `ARBITRATOR_ROLE` | 部署时由 `ARBITRATOR_ADDRESS` 指定第一位 | **管理员在页面 `/escrow` 的 "Admin tools → Arbitrators" 里添加 / 移除**，或直接调用合约的 `grantRole` / `revokeRole`。合约始终至少保留一名仲裁人 |
+| 发布方 / 接单方 | 不是角色，任何地址都可以，按任务区分 | — |
+
+相关代码位置：
+
+- 角色定义与权限检查：`contracts/EscrowMarketplace.sol`（`ARBITRATOR_ROLE`、构造函数、`resolveDispute`、`_revokeRole`）
+- 部署时指定管理员 / 仲裁人：`scripts/deploy.js`、`.env`（`ADMIN_ADDRESS`、`ARBITRATOR_ADDRESS`）
+- 页面里管理仲裁人：`static/escrow.js`（`loadRoles`、`changeArbitrator`）
+- 查询某个地址的角色：`GET /api/roles/<address>`
+
+管理员**不能**动用任何任务的托管资金，只能增减仲裁人、调整费率和提取已累计的手续费。
+
+**想用管理员或仲裁人身份试用线上版本：** 把你的钱包地址发给当前管理员，由管理员授权；不要把私钥发给任何人。
+本地试用不需要授权：按上面的账户分工表导入 Hardhat 的公开测试账户即可。
+
 ## 部署到 Sepolia
 
-1. 复制 `.env.example` 为 `.env`，填写 `SEPOLIA_RPC_URL`、`DEPLOYER_PRIVATE_KEY`（专用测试钱包）、`ARBITRATOR_ADDRESS`。
+1. 复制 `.env.example` 为 `.env`，填写 `SEPOLIA_RPC_URL`、`DEPLOYER_PRIVATE_KEY`（专用测试钱包，部署后它就是管理员）、`ARBITRATOR_ADDRESS`（第一位仲裁人；之后可在页面里再添加），可选 `ADMIN_ADDRESS`（把管理员移交给另一个账号，例如负责演示的同学）。
 2. `npx hardhat run scripts/deploy.js --network sepolia`，会生成 `static/contracts/*.sepolia.json`，**这两个文件需要提交**。
 3. 后端设置 `CONTRACT_NETWORK=sepolia`、`RPC_URL=<你的 Sepolia RPC>`；云端数据库设置 `DATABASE_URL`（PostgreSQL 需另装 `psycopg2-binary`）。
 4. 用 gunicorn 启动：`gunicorn app:app`。
