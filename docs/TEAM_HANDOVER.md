@@ -361,11 +361,17 @@ git config user.email "你的 GitHub 邮箱"   # 必须是添加到你 GitHub �
 - [ ] 填写第 3.3 节的交易哈希表，并把表和截图放进 `docs/evidence/`
 - [ ] 录制并剪辑 10 分钟视频（第 7 节）
 - [ ] 把公网网址、视频链接写进 README
+- [ ] **全部测试通过后，由你合并 Pull Request（[#1](https://github.com/1079735997/2026-SC6106/pull/1)）到 `main`**，合并前后注意：
+  1. **合并前确认**：Render 部署成功（`/api/health` 里 `chainOnline` 为 `true`），第 6 节的测试都做完了，并在群里说一声"可以合并了"。
+  2. PR 现在是草稿，先点 **Ready for review**，然后才能合并。
+  3. 合并方式选 **Create a merge commit**，**不要选 Squash and merge**（Squash 会把所有提交压成一个，课程要求的提交历史和每个人的贡献记录就没了）。
+  4. 合并后**不要点 Delete branch**：Render 现在从 `feature/escrow` 部署，删了会部署失败。
+  5. 合并后，如果想让 Render 从 `main` 更新：在 Render 服务的 Settings 里把分支改成 `main`，确认能正常部署之后，`feature/escrow` 才可以考虑删除（也可以一直保留）。
 
 ### 8.2 catjlx
 
 - [x] 把 `feature/escrow` 推送到 GitHub（`1079735997/2026-SC6106`，分支 `feature/escrow`）
-- [ ] 录制同学部署成功后，开 Pull Request 把 `feature/escrow` 合并进 `main`，并检查 README 里的公网网址
+- [ ] 录制同学合并 PR 后，检查 `main` 的 README 是否正常显示，提交历史是否完整（不是被压成一个提交）
 - [ ] 回答录制同学在部署中遇到的问题
 
 ### 8.3 报告、图、幻灯片、手册（还没开始）
