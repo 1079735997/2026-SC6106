@@ -102,7 +102,7 @@ flask --app app reset-db   # 清空任务/事件缓存（链下内容保留）
 
 | 角色 | 怎么确定 | 怎么修改 |
 |---|---|---|
-| 管理员 `DEFAULT_ADMIN_ROLE` | 部署时：部署者自动成为管理员；设置 `ADMIN_ADDRESS` 则部署完成后移交给该地址（`scripts/deploy.js`） | 现任管理员对合约调用 `grantRole(DEFAULT_ADMIN_ROLE, 新地址)`，再由旧管理员 `renounceRole`。合约始终至少保留一名管理员 |
+| 管理员 `DEFAULT_ADMIN_ROLE` | 部署时：部署者自动成为管理员；设置 `ADMIN_ADDRESS` 则部署完成后移交给该地址（`scripts/deploy.js`） | **现任管理员在页面 `/escrow` 的 "Admin tools → Admins" 里添加新管理员，再移除自己**（或直接调用 `grantRole` / `revokeRole`）。合约始终至少保留一名管理员 |
 | 仲裁人 `ARBITRATOR_ROLE` | 部署时由 `ARBITRATOR_ADDRESS` 指定第一位 | **管理员在页面 `/escrow` 的 "Admin tools → Arbitrators" 里添加 / 移除**，或直接调用合约的 `grantRole` / `revokeRole`。合约始终至少保留一名仲裁人 |
 | 发布方 / 接单方 | 不是角色，任何地址都可以，按任务区分 | — |
 

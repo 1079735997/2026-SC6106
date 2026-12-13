@@ -127,7 +127,12 @@ function updateWalletUi() {
     $("admin-panel").hidden = !(connected && state.cfg && state.roles.isAdmin);
 }
 
+// 页面启动时先读取 /api/config；在它读完之前点"Connect"也要等，否则会在没有合约信息的状态下连上钱包
+let markConfigReady;
+const configReady = new Promise((resolve) => { markConfigReady = resolve; });
+
 async function connectWallet() {
+    await configReady;
     if (!window.ethereum) {
         showMessage("No Ethereum wallet found. Install MetaMask and reload the page.", "error");
         return;
@@ -505,33 +510,45 @@ async function loadAdmin() {
         const fees = window.Web3.utils.fromWei(cfg.accruedFeesWei, "ether");
         $("admin-info").textContent = `Platform fee: ${cfg.feeBps / 100}% · Accrued fees: ${fees} ETH`;
         $("withdraw-btn").disabled = state.busy || cfg.accruedFeesWei === "0";
-        renderArbitrators(cfg.arbitrators);
+        renderRoleList("arbitrator", cfg.arbitrators);
+        renderRoleList("admin", cfg.admins);
     } catch (error) {
         $("admin-info").textContent = describeError(error);
     }
 }
 
-function renderArbitrators(list) {
-    const box = $("arbitrator-list");
+// 仲裁人和管理员共用同一套"名单 + 添加 + 移除"界面，只是角色不同
+const ROLE_UI = {
+    arbitrator: { listId: "arbitrator-list", inputId: "arbitrator-input", roleMethod: "ARBITRATOR_ROLE", label: "arbitrator" },
+    admin: { listId: "admin-list", inputId: "admin-input", roleMethod: "DEFAULT_ADMIN_ROLE", label: "admin" },
+};
+
+function renderRoleList(kind, list) {
+    const ui = ROLE_UI[kind];
+    const box = $(ui.listId);
     box.replaceChildren(...list.map((addr) => {
         const remove = el("button", { type: "button", class: "btn small", "data-tx": "1" }, "Remove");
         remove.disabled = state.busy || list.length <= 1; // 合约也不允许删掉最后一位
-        remove.title = list.length <= 1 ? "At least one arbitrator must remain" : "";
-        remove.addEventListener("click", () => changeArbitrator(addr, false));
+        remove.title = list.length <= 1 ? `At least one ${ui.label} must remain` : "";
+        remove.addEventListener("click", () => changeRole(kind, addr, false));
         return el("li", {}, el("span", { class: "mono", title: addr }, short(addr)), same(addr, state.account) ? " (you)" : "", " ", remove);
     }));
 }
 
-async function changeArbitrator(address, grant) {
-    if (!window.Web3.utils.isAddress(address)) return showMessage("Arbitrator address is not valid.", "error");
+async function changeRole(kind, address, grant) {
+    const ui = ROLE_UI[kind];
+    if (!window.Web3.utils.isAddress(address)) return showMessage(`The ${ui.label} address is not valid.`, "error");
     const verb = grant ? "Grant" : "Revoke";
-    if (!window.confirm(`${verb} the arbitrator role ${grant ? "to" : "from"} ${address}?`)) return;
-    const ok = await runTx(`${verb} arbitrator`, async () => {
-        const role = await state.contract.methods.ARBITRATOR_ROLE().call();
+    let question = `${verb} the ${ui.label} role ${grant ? "to" : "from"} ${address}?`;
+    if (!grant && same(address, state.account)) question += "\nThis is your own account: you will lose access to the admin tools.";
+    if (kind === "admin" && grant) question += "\nAdmins can add and remove other admins and arbitrators.";
+    if (!window.confirm(question)) return;
+    const ok = await runTx(`${verb} ${ui.label}`, async () => {
+        const role = await state.contract.methods[ui.roleMethod]().call();
         const method = grant ? "grantRole" : "revokeRole";
         return state.contract.methods[method](role, address).send({ from: state.account });
     });
-    if (ok && grant) $("arbitrator-input").value = "";
+    if (ok && grant) $(ui.inputId).value = "";
 }
 
 async function withdrawFees() {
@@ -559,7 +576,8 @@ async function init() {
     $("switch-btn").addEventListener("click", switchNetwork);
     $("create-form").addEventListener("submit", createJob);
     $("withdraw-btn").addEventListener("click", withdrawFees);
-    $("grant-arbitrator-btn").addEventListener("click", () => changeArbitrator($("arbitrator-input").value.trim(), true));
+    $("grant-arbitrator-btn").addEventListener("click", () => changeRole("arbitrator", $("arbitrator-input").value.trim(), true));
+    $("grant-admin-btn").addEventListener("click", () => changeRole("admin", $("admin-input").value.trim(), true));
     $("refresh-btn").addEventListener("click", () => Promise.all([loadJobs(), loadStats()]));
     document.querySelectorAll(".chip[data-filter]").forEach((chip) =>
         chip.addEventListener("click", () => {
@@ -573,8 +591,10 @@ async function init() {
     } catch (error) {
         showMessage(describeError(error), "error");
         $("jobs").replaceChildren(el("div", { class: "empty" }, "Contracts are not available."));
+        markConfigReady();
         return;
     }
+    markConfigReady();
     if (!state.cfg.rpcOnline) {
         showMessage("The blockchain node is not reachable. Start it with: npx hardhat node", "error");
     } else if (!state.cfg.contractDeployed) {

@@ -135,9 +135,22 @@ def card(page, job_id):
     return page.locator(f'article.job[data-job="{job_id}"]')
 
 
+def submit_note(page, job_id, text):
+    """填写交付说明并提交。页面可能恰好在刷新列表，所以确认文字还在再点按钮。"""
+    c = card(page, job_id)
+    box = c.locator("textarea[data-note-for]")
+    for _ in range(5):
+        box.fill(text)
+        page.wait_for_timeout(150)
+        if box.input_value() == text:
+            break
+    c.get_by_role("button", name="Submit work").click()
+
+
 def test_read_only_mode_without_wallet(live_server, open_page):
     page = open_page()
     page.wait_for_selector("#stats .stat")
+    page.wait_for_function("document.getElementById('jobs').textContent.includes('No jobs yet')")
     assert "No jobs yet" in page.inner_text("#jobs")
     assert page.is_disabled("#create-btn")
     page.click("#connect-btn")
@@ -176,9 +189,9 @@ def test_happy_path_in_browser(chain, open_page):
     free_page.click('.chip[data-filter="freelancer"]')
     fc = card(free_page, 1)
     fc.wait_for()
+    fc.locator("textarea[data-note-for]").wait_for()   # 页面先渲染列表、再确认账号，等操作区出现再断言
     assert "Action needed" in fc.inner_text()
-    fc.locator("textarea[data-note-for]").fill("Final files: example.com/logo.zip")
-    fc.get_by_role("button", name="Submit work").click()
+    submit_note(free_page, 1, "Final files: example.com/logo.zip")
     wait_confirmed(free_page, "Submit work for job #1: confirmed")
     wait_status(free_page, 1, "Submitted")
     assert "example.com/logo.zip" in card(free_page, 1).inner_text()
@@ -215,8 +228,7 @@ def test_dispute_and_arbitration_in_browser(chain, open_page):
     connect(free_page)
     fc = card(free_page, 1)
     fc.wait_for()
-    fc.locator("textarea[data-note-for]").fill("done")
-    fc.get_by_role("button", name="Submit work").click()
+    submit_note(free_page, 1, "done")
     wait_confirmed(free_page, "Submit work for job #1: confirmed")
 
     client_page.click("#refresh-btn")
@@ -321,3 +333,40 @@ def test_roles_follow_the_connected_account_and_admin_manages_arbitrators(chain,
     arb_role = chain.escrow.functions.ARBITRATOR_ROLE().call()
     with pytest.raises(ContractLogicError):
         chain.escrow.functions.grantRole(arb_role, chain.client).transact({"from": chain.arbitrator})
+
+
+def test_admin_can_hand_over_admin_in_the_page(chain, open_page):
+    """部署者先当管理员，再在页面里把管理员交给同学并自己退出；新管理员能继续授权仲裁人。"""
+    old_admin = open_page(account=chain.owner)
+    connect(old_admin)
+    old_admin.wait_for_selector("#admin-list li")
+    assert old_admin.locator("#admin-list li button").first.is_disabled()  # 唯一的管理员不能被移除
+
+    # 添加新管理员（用 client 账号当“队友”）
+    old_admin.fill("#admin-input", chain.client)
+    old_admin.click("#grant-admin-btn")
+    wait_confirmed(old_admin, "Grant admin: confirmed")
+    old_admin.wait_for_function("document.querySelectorAll('#admin-list li').length === 2")
+    assert chain.escrow.functions.admins().call() == [chain.owner, chain.client]
+
+    # 新管理员登录：看到管理面板，并能授权一位仲裁人
+    new_admin = open_page(account=chain.client)
+    connect(new_admin)
+    new_admin.wait_for_function("document.getElementById('role-badges').textContent.includes('Admin')")
+    new_admin.wait_for_selector("#admin-list li")
+    new_admin.fill("#arbitrator-input", chain.stranger)
+    new_admin.click("#grant-arbitrator-btn")
+    wait_confirmed(new_admin, "Grant arbitrator: confirmed")
+    assert chain.stranger in chain.escrow.functions.arbitrators().call()
+
+    # 原管理员把自己移除：管理面板消失，合约里只剩新管理员
+    old_admin.locator("#admin-list li", has_text="(you)").get_by_role("button", name="Remove").click()
+    wait_confirmed(old_admin, "Revoke admin: confirmed")
+    old_admin.wait_for_function("document.getElementById('admin-panel').hidden")
+    assert chain.escrow.functions.admins().call() == [chain.client]
+
+    # 最后一位管理员不能再被移除：直接调合约也会被拒绝
+    from web3.exceptions import ContractLogicError
+    admin_role = chain.escrow.functions.DEFAULT_ADMIN_ROLE().call()
+    with pytest.raises(ContractLogicError):
+        chain.escrow.functions.revokeRole(admin_role, chain.client).transact({"from": chain.client})

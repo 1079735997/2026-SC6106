@@ -54,6 +54,7 @@ stateDiagram-v2
 
 - 合约始终至少保留一名管理员和一名仲裁人（撤销或放弃最后一名会 revert），避免争议无人可裁、合约无人可管。
 - 每次裁决，`DisputeResolved` 事件里记录是哪个仲裁人做的，可以审计。
+- 管理员和仲裁人都可以在页面的 Admin tools 里添加 / 移除，操作的就是合约的 `grantRole` / `revokeRole`
 - 查询：`arbitrators()`、`admins()`、`hasRole(role, account)`；后端 `GET /api/roles/<address>` 读取链上结果。
 
 ## 安全设计
