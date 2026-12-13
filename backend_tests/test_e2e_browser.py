@@ -233,6 +233,8 @@ def test_dispute_and_arbitration_in_browser(chain, open_page):
     arb_page.click('.chip[data-filter="disputed"]')
     ac = card(arb_page, 1)
     ac.wait_for()
+    # 页面先渲染列表、再确认角色，所以等到裁决按钮出现再断言
+    ac.get_by_role("button", name="Rule for client (refund)").wait_for(timeout=15000)
     assert "Action needed" in ac.inner_text()
     before = chain.w3.eth.get_balance(chain.client)
     ac.get_by_role("button", name="Rule for client (refund)").click()
@@ -272,3 +274,50 @@ def test_wrong_role_sees_no_actions_and_errors_are_friendly(chain, open_page):
     client_page.fill("#freelancer", "0x123")
     client_page.click("#create-btn")
     assert "not valid" in client_page.inner_text("#message")
+
+
+def test_roles_follow_the_connected_account_and_admin_manages_arbitrators(chain, open_page):
+    """切换账号就切换角色：管理员 / 仲裁人 / 普通用户看到的界面不同；管理员可以在页面里增减仲裁人。"""
+    # 普通用户：没有管理面板
+    user_page = open_page(account=chain.stranger)
+    connect(user_page)
+    user_page.wait_for_function("document.getElementById('role-badges').textContent.includes('User')")
+    assert user_page.locator("#admin-panel").is_hidden()
+
+    # 仲裁人：有 Arbitrator 标签，没有管理面板
+    arb_page = open_page(account=chain.arbitrator)
+    connect(arb_page)
+    arb_page.wait_for_function("document.getElementById('role-badges').textContent.includes('Arbitrator')")
+    assert arb_page.locator("#admin-panel").is_hidden()
+
+    # 管理员：有 Admin 标签和管理面板；唯一的仲裁人不能被删除
+    admin_page = open_page(account=chain.owner)
+    connect(admin_page)
+    admin_page.wait_for_function("document.getElementById('role-badges').textContent.includes('Admin')")
+    admin_page.wait_for_selector("#arbitrator-list li")
+    assert admin_page.locator("#arbitrator-list li").count() == 1
+    assert admin_page.locator("#arbitrator-list li button").first.is_disabled()
+
+    # 添加第二位仲裁人（把路人账号设为仲裁人）
+    admin_page.fill("#arbitrator-input", chain.stranger)
+    admin_page.click("#grant-arbitrator-btn")
+    wait_confirmed(admin_page, "Grant arbitrator: confirmed")
+    admin_page.wait_for_function("document.querySelectorAll('#arbitrator-list li').length === 2")
+    assert chain.escrow.functions.arbitrators().call() == [chain.arbitrator, chain.stranger]
+
+    # 这个账号刷新后就成了仲裁人（页面每 15 秒也会自动刷新；这里直接重新打开）
+    user_page2 = open_page(account=chain.stranger)
+    connect(user_page2)
+    user_page2.wait_for_function("document.getElementById('role-badges').textContent.includes('Arbitrator')")
+
+    # 撤销第一位仲裁人
+    admin_page.locator("#arbitrator-list li", has_text=chain.arbitrator[:6]).get_by_role("button", name="Remove").click()
+    wait_confirmed(admin_page, "Revoke arbitrator: confirmed")
+    admin_page.wait_for_function("document.querySelectorAll('#arbitrator-list li').length === 1")
+    assert chain.escrow.functions.arbitrators().call() == [chain.stranger]
+
+    # 非管理员直接调合约也被拒绝（前端隐藏只是体验，权限在合约里）
+    from web3.exceptions import ContractLogicError
+    arb_role = chain.escrow.functions.ARBITRATOR_ROLE().call()
+    with pytest.raises(ContractLogicError):
+        chain.escrow.functions.grantRole(arb_role, chain.client).transact({"from": chain.arbitrator})

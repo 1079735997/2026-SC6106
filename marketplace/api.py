@@ -272,6 +272,21 @@ def reputation(address: str):
     return jsonify({"address": Web3.to_checksum_address(address), **stats})
 
 
+@bp.get("/roles/<address>")
+def roles(address: str):
+    """账号在合约里的角色。角色只存在链上，这里只是读出来，后端不能授予或撤销任何角色。"""
+    if not Web3.is_address(address):
+        return error("不是有效的以太坊地址", 400)
+    client = chain()
+    if client is None:
+        return error("合约尚未配置", 503)
+    try:
+        info = client.roles(address)
+    except ChainUnavailable as exc:
+        return error(str(exc), 503)
+    return jsonify(info)
+
+
 @bp.get("/stats")
 def stats():
     """平台整体指标，用于报告里的影响评估：任务数、成交额、争议率、平均完成时长。"""

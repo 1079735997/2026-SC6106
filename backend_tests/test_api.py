@@ -49,11 +49,30 @@ def test_health_and_config(chain, client):
     assert cfg["contractDeployed"] is True
     assert cfg["escrow"]["address"] == chain.escrow.address
     assert cfg["registry"]["address"] == chain.registry.address
-    assert cfg["arbitrator"] == chain.arbitrator
-    assert cfg["owner"] == chain.owner
+    assert cfg["arbitrators"] == [chain.arbitrator]
+    assert cfg["admins"] == [chain.owner]
     assert cfg["feeBps"] == 100
     assert cfg["reviewPeriod"] == 3 * 86400
     assert any(a.get("name") == "createJob" for a in cfg["escrow"]["abi"])
+
+
+def test_roles_follow_the_chain(client, chain):
+    """角色以链上为准：授予 / 撤销后，接口立即反映。"""
+    def roles(addr):
+        return client.get(f"/api/roles/{addr}").get_json()
+
+    assert roles(chain.owner)["isAdmin"] is True and roles(chain.owner)["isArbitrator"] is False
+    assert roles(chain.arbitrator)["isArbitrator"] is True and roles(chain.arbitrator)["isAdmin"] is False
+    assert roles(chain.stranger) == {"address": chain.stranger, "isAdmin": False, "isArbitrator": False}
+
+    arb_role = chain.escrow.functions.ARBITRATOR_ROLE().call()
+    chain.send(chain.escrow.functions.grantRole(arb_role, chain.stranger), chain.owner)
+    assert roles(chain.stranger)["isArbitrator"] is True
+    assert client.get("/api/config").get_json()["arbitrators"] == [chain.arbitrator, chain.stranger]
+    chain.send(chain.escrow.functions.revokeRole(arb_role, chain.arbitrator), chain.owner)
+    assert roles(chain.arbitrator)["isArbitrator"] is False
+
+    assert client.get("/api/roles/not-an-address").status_code == 400
 
 
 def test_config_without_deployment(tmp_path):

@@ -8,7 +8,7 @@ from web3 import Web3
 from web3._utils.events import get_event_data
 from web3.exceptions import ContractLogicError, Web3Exception
 
-# 需要同步的合约事件（OpenZeppelin 的 OwnershipTransferred 等不需要）
+# 需要同步的合约事件（角色变更 RoleGranted / RoleRevoked 不入库，名单直接读链上，永远是最新的）
 EVENT_NAMES = [
     "JobCreated",
     "WorkSubmitted",
@@ -16,7 +16,6 @@ EVENT_NAMES = [
     "JobRefunded",
     "DisputeRaised",
     "DisputeResolved",
-    "ArbitratorChanged",
     "FeeChanged",
     "FeesWithdrawn",
 ]
@@ -115,6 +114,18 @@ class ChainClient:
             "work_hash": hx(t[7]),
         }
 
+    def roles(self, address: str) -> dict:
+        """某个账号在合约里的角色（直接读链，登录后前端据此显示不同界面）。"""
+        f = self.escrow.functions
+        addr = Web3.to_checksum_address(address)
+        admin_role = self._rpc(lambda: f.DEFAULT_ADMIN_ROLE().call())
+        arb_role = self._rpc(lambda: f.ARBITRATOR_ROLE().call())
+        return {
+            "address": addr,
+            "isAdmin": bool(self._rpc(lambda: f.hasRole(admin_role, addr).call())),
+            "isArbitrator": bool(self._rpc(lambda: f.hasRole(arb_role, addr).call())),
+        }
+
     def reputation(self, address: str) -> dict:
         t = self._rpc(lambda: self.registry.functions.getStats(Web3.to_checksum_address(address)).call())
         return {
@@ -127,8 +138,8 @@ class ChainClient:
     def admin_info(self) -> dict:
         f = self.escrow.functions
         return {
-            "owner": self._rpc(lambda: f.owner().call()),
-            "arbitrator": self._rpc(lambda: f.arbitrator().call()),
+            "admins": list(self._rpc(lambda: f.admins().call())),
+            "arbitrators": list(self._rpc(lambda: f.arbitrators().call())),
             "feeBps": int(self._rpc(lambda: f.feeBps().call())),
             "accruedFeesWei": str(self._rpc(lambda: f.accruedFees().call())),
             "reviewPeriod": int(self._rpc(lambda: f.REVIEW_PERIOD().call())),
