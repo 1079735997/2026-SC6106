@@ -1,40 +1,73 @@
 # blockchain application
 
 import os
+from pathlib import Path
 
+from dotenv import load_dotenv
 from flask import Flask, render_template, request
 
-app = Flask(__name__)
-
-@app.route("/", methods=["GET", "POST"])
-def index():
-    return (render_template("index.html"))
-
-@app.route("/main", methods=["GET", "POST"])
-def main():
-    return (render_template("main.html"))
-
-@app.route("/transferMoney", methods=["GET", "POST"])
-def TransferMoney():
-    return (render_template("TransferMoney.html"))
+from marketplace import init_marketplace
 
 
-@app.route("/storeMoney", methods=["GET", "POST"])
-def store_money():
-    return render_template(
-        "StoreMoney.html"
+def create_app(test_config=None):
+    app = Flask(__name__)
+
+    if test_config is None:
+        load_dotenv()
+
+    db_url = os.environ.get("DATABASE_URL")
+    if db_url and db_url.startswith("postgres://"):  # 部分云平台给的是旧写法
+        db_url = db_url.replace("postgres://", "postgresql://", 1)
+    Path(app.instance_path).mkdir(parents=True, exist_ok=True)
+
+    app.config.from_mapping(
+        SQLALCHEMY_DATABASE_URI=db_url or "sqlite:///" + str(Path(app.instance_path) / "escrow.db"),
+        RPC_URL=os.environ.get("RPC_URL", "http://127.0.0.1:8545"),
+        CONTRACT_NETWORK=os.environ.get("CONTRACT_NETWORK", "localhost"),
+        CONTRACTS_DIR=os.environ.get("CONTRACTS_DIR") or os.path.join(app.static_folder, "contracts"),
+        LOG_CHUNK_SIZE=int(os.environ.get("LOG_CHUNK_SIZE", "2000")),
     )
+    if test_config:
+        app.config.update(test_config)
+
+    init_marketplace(app)
+
+    @app.route("/", methods=["GET", "POST"])
+    def index():
+        return (render_template("index.html"))
+
+    @app.route("/main", methods=["GET", "POST"])
+    def main():
+        return (render_template("main.html"))
+
+    @app.route("/transferMoney", methods=["GET", "POST"])
+    def TransferMoney():
+        return (render_template("TransferMoney.html"))
+
+    @app.route("/storeMoney", methods=["GET", "POST"])
+    def store_money():
+        return render_template(
+            "StoreMoney.html"
+        )
+
+    @app.route("/vote")
+    def vote():
+        return render_template(
+            "Vote.html",
+            contract_address=os.environ.get(
+                "VOTE_CONTRACT_ADDRESS", "0x5d8c1bcb8048873a1e0747b07af982ee68fd84b4"
+            ).strip(),
+            chain_id=os.environ.get("VOTE_CHAIN_ID", "11155111").strip(),
+        )
+
+    @app.route("/escrow")
+    def escrow_page():
+        return render_template("Escrow.html")
+
+    return app
 
 
-@app.route("/vote")
-def vote():
-    return render_template(
-        "Vote.html",
-        contract_address=os.environ.get(
-            "VOTE_CONTRACT_ADDRESS", "0x5d8c1bcb8048873a1e0747b07af982ee68fd84b4"
-        ).strip(),
-        chain_id=os.environ.get("VOTE_CHAIN_ID", "11155111").strip(),
-    )
+app = create_app()
 
 
 if __name__ == "__main__":
