@@ -87,7 +87,12 @@ def chain_session(tmp_path_factory):
             pytest.fail("Hardhat 节点启动超时")
 
         out_dir = tmp_path_factory.mktemp("deploy")
-        env = {**os.environ, "LOCAL_RPC_URL": RPC, "DEPLOY_OUT_DIR": str(out_dir)}
+        # 测试用固定的本地账户分工，不能被你 .env 里为 Sepolia 填的值影响。
+        # dotenv 不会覆盖已存在的变量，所以这里显式设成空串
+        env = {
+            **os.environ, "LOCAL_RPC_URL": RPC, "DEPLOY_OUT_DIR": str(out_dir),
+            "ADMIN_ADDRESS": "", "ARBITRATOR_ADDRESS": "", "FEE_BPS": "",
+        }
         done = subprocess.run(
             _hardhat("run", "scripts/deploy.js", "--network", "localhost"),
             cwd=ROOT, env=env, capture_output=True, text=True,
