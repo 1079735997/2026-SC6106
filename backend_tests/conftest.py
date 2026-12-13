@@ -116,20 +116,45 @@ def chain(chain_session):
     chain_session.revert_to_start()
 
 
+def _database_uri(tmp_path):
+    """默认每个测试用一个全新的 SQLite 文件。
+    设置环境变量 TEST_DATABASE_URL（例如 postgresql://user@localhost/escrow_test）后改用该 PostgreSQL，
+    每个测试开始前清空整个 public schema，用来验证云上用的数据库也能跑通。"""
+    url = os.environ.get("TEST_DATABASE_URL")
+    if not url:
+        return f"sqlite:///{tmp_path / 'test.db'}"
+    from sqlalchemy import create_engine, text
+
+    url = url.replace("postgresql://", "postgresql+psycopg2://", 1)
+    engine = create_engine(url)
+    with engine.begin() as conn:
+        conn.execute(text("DROP SCHEMA public CASCADE"))
+        conn.execute(text("CREATE SCHEMA public"))
+    engine.dispose()
+    return url
+
+
 @pytest.fixture()
 def app(chain, tmp_path):
     from app import create_app
 
-    return create_app(
+    application = create_app(
         {
             "TESTING": True,
-            "SQLALCHEMY_DATABASE_URI": f"sqlite:///{tmp_path / 'test.db'}",
+            "SQLALCHEMY_DATABASE_URI": _database_uri(tmp_path),
             "RPC_URL": RPC,
             "CONTRACT_NETWORK": "localhost",
             "CONTRACTS_DIR": str(chain.deploy_dir),
             "SYNC_MIN_INTERVAL": 0,  # 测试里每次读取都要看到最新的链上状态
         }
     )
+    yield application
+    if os.environ.get("TEST_DATABASE_URL"):  # 释放连接，下个测试才能清空 schema
+        with application.app_context():
+            from marketplace.models import db
+
+            db.session.remove()
+            db.engine.dispose()
 
 
 @pytest.fixture()

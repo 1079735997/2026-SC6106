@@ -16,8 +16,13 @@ def create_app(test_config=None):
         load_dotenv()
 
     db_url = os.environ.get("DATABASE_URL")
-    if db_url and db_url.startswith("postgres://"):  # 部分云平台给的是旧写法
-        db_url = db_url.replace("postgres://", "postgresql://", 1)
+    if db_url:
+        # 云平台给的连接串是 postgres:// 或 postgresql://；明确指定 psycopg2 驱动，
+        # 不依赖 SQLAlchemy 的默认驱动（不同版本的默认值不一样）
+        for prefix in ("postgres://", "postgresql://"):
+            if db_url.startswith(prefix):
+                db_url = "postgresql+psycopg2://" + db_url[len(prefix):]
+                break
     Path(app.instance_path).mkdir(parents=True, exist_ok=True)
 
     app.config.from_mapping(

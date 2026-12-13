@@ -1,0 +1,28 @@
+# Render Blueprint：一个 Web 服务（Flask + gunicorn）+ 一个免费 PostgreSQL。
+# 使用：Render 控制台 → New → Blueprint → 选择本仓库。详细步骤见 docs/TEAM_HANDOVER.md 第 4 节。
+# 前提：合约已部署到 Sepolia，static/contracts/*.sepolia.json 已提交（已完成，不要重新部署）。
+# Python 版本由仓库根目录的 .python-version 指定（3.12）：Render 新服务默认用 3.14，而 web3 7 不支持 3.14。
+databases:
+  - name: escrow-db
+    plan: free # 免费库创建 30 天后过期，过期后有 14 天宽限期，期间不升级会被删除
+    databaseName: escrow
+    user: escrow
+
+services:
+  - type: web
+    name: escrow-marketplace
+    runtime: python
+    plan: free # 15 分钟没人访问会休眠，再次访问约需 1 分钟唤醒；录视频前先打开一次
+    buildCommand: pip install -r requirements.txt
+    # 单进程多线程：同步代码用进程内的锁避免并发写入重复事件，所以不要增加 --workers
+    startCommand: gunicorn app:app --workers 1 --threads 4 --timeout 60
+    healthCheckPath: /api/health
+    envVars:
+      - key: CONTRACT_NETWORK
+        value: sepolia
+      - key: RPC_URL
+        value: https://ethereum-sepolia-rpc.publicnode.com # 公共节点，无需密钥；不稳定时换成自己的 Infura / Alchemy 地址
+      - key: DATABASE_URL
+        fromDatabase:
+          name: escrow-db
+          property: connectionString

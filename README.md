@@ -75,7 +75,7 @@ flask --app app run
 ## 测试
 
 ```bash
-# 合约测试（33 个）、覆盖率、gas 报告
+# 合约测试（38 个）、覆盖率、gas 报告
 npm test
 npm run coverage
 REPORT_GAS=true npm test
@@ -87,6 +87,9 @@ pytest
 # 可选：浏览器端到端测试（真实页面 + 模拟钱包 + 真实链）
 pip install playwright && playwright install chromium
 pytest backend_tests/test_e2e_browser.py
+
+# 可选：把后端接口测试跑在 PostgreSQL 上（需要先装好 psycopg2-binary 并有一个空数据库；会清空该库的 public schema！）
+TEST_DATABASE_URL=postgresql://user:password@localhost/escrow_test pytest backend_tests/test_api.py
 ```
 
 ## 常用命令
@@ -118,12 +121,33 @@ flask --app app reset-db   # 清空任务/事件缓存（链下内容保留）
 **想用管理员或仲裁人身份试用线上版本：** 把你的钱包地址发给当前管理员，由管理员授权；不要把私钥发给任何人。
 本地试用不需要授权：按上面的账户分工表导入 Hardhat 的公开测试账户即可。
 
-## 部署到 Sepolia
+## 已部署的 Sepolia 合约
+
+网络：Ethereum Sepolia 测试网（chainId `11155111`）。合约已经部署好，**使用和测试时不需要、也不应该重新部署**。
+
+| 合约 | 地址 |
+|---|---|
+| EscrowMarketplace | [`0x3751d7B43D284C30cc9566C9F273D914A8EB3Dff`](https://sepolia.etherscan.io/address/0x3751d7B43D284C30cc9566C9F273D914A8EB3Dff) |
+| ReputationRegistry | [`0x9b3D7F4d5437b1d6C466e213bc7B94E90C74fedc`](https://sepolia.etherscan.io/address/0x9b3D7F4d5437b1d6C466e213bc7B94E90C74fedc) |
+
+- 部署交易：[EscrowMarketplace](https://sepolia.etherscan.io/tx/0x3cf7a259a938443197974be8ff1ec77046540e75620509f479fd1a70a4ad782f)、[ReputationRegistry](https://sepolia.etherscan.io/tx/0x4b0f9b765729d3099e85e8a1d01faf2dab1c3a5eb58700db592b07a2f981d0f4)。
+- 部署文件（地址 + ABI）：`static/contracts/*.sepolia.json`，后端启动时读取。
+- 管理员：`0x4a1576ec3d221D65E4645aec7D9929D7C29429f4`；初始仲裁人：`0xBE138BddB994F4768d09F8AFD23cA7a235110897`。当前的管理员和仲裁人以链上为准，页面登录后可以看到。
+- **想以管理员或仲裁人身份体验？** 把你的钱包地址发给现任管理员，由管理员在页面的 Admin tools 里授权；也可以按上面的"本地运行"用 Hardhat 本地链，那里的账户 #0 是管理员、#1 是仲裁人，不需要任何授权。
+- 作为普通用户（发布方 / 接单方）不需要授权：连接 MetaMask 切到 Sepolia，领一点测试 ETH 就能发布和接单。
+
+## 部署（Sepolia 和云端）
+
+**合约（只需做一次，已经做完）：**
 
 1. 复制 `.env.example` 为 `.env`，填写 `SEPOLIA_RPC_URL`、`DEPLOYER_PRIVATE_KEY`（专用测试钱包，部署后它就是管理员）、`ARBITRATOR_ADDRESS`（第一位仲裁人；之后可在页面里再添加），可选 `ADMIN_ADDRESS`（把管理员移交给另一个账号，例如负责演示的同学）。
 2. `npx hardhat run scripts/deploy.js --network sepolia`，会生成 `static/contracts/*.sepolia.json`，**这两个文件需要提交**。
-3. 后端设置 `CONTRACT_NETWORK=sepolia`、`RPC_URL=<你的 Sepolia RPC>`；云端数据库设置 `DATABASE_URL`（PostgreSQL 需另装 `psycopg2-binary`）。
-4. 用 gunicorn 启动：`gunicorn app:app`。
+
+**网站（Render）：** 仓库里的 `render.yaml` 是 Render Blueprint，在 Render 控制台选 New → Blueprint 并选中本仓库即可创建 Web 服务和 PostgreSQL；步骤、环境变量和注意事项见 [docs/TEAM_HANDOVER.md](docs/TEAM_HANDOVER.md) 第 4 节。要点：
+
+- Python 版本由 `.python-version`（3.12）指定；Render 新服务默认 3.14，而 web3 7 不支持 3.14。
+- 启动命令 `gunicorn app:app --workers 1 --threads 4`，保持单进程（同步用进程内的锁防止并发写入重复事件）。
+- 环境变量：`CONTRACT_NETWORK=sepolia`、`RPC_URL=<Sepolia RPC>`、`DATABASE_URL`（Blueprint 自动绑定数据库；应用会自动改成 `postgresql+psycopg2://`）。**网站不需要任何私钥。**
 
 ## 已知局限
 
