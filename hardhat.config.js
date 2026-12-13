@@ -13,7 +13,8 @@ module.exports = {
   },
   networks: {
     // `npx hardhat node` 启动的本地链
-    localhost: { url: "http://127.0.0.1:8545" },
+    // 可用 LOCAL_RPC_URL 覆盖端口（后端测试会用 8546，避免干扰你自己开的节点）
+    localhost: { url: process.env.LOCAL_RPC_URL || "http://127.0.0.1:8545" },
     // 只有在 .env 里配置了 RPC 和私钥才启用 Sepolia
     ...(SEPOLIA_RPC_URL && DEPLOYER_PRIVATE_KEY
       ? {

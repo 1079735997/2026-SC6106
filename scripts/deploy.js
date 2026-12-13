@@ -8,20 +8,21 @@
 // 可选环境变量：
 //   ARBITRATOR_ADDRESS  仲裁人地址（默认：本地网络用第 2 个账户；其他网络用部署者本人，并给出警告）
 //   FEE_BPS             平台手续费，单位 bps（默认 100 = 1%，上限 500）
+//   DEPLOY_OUT_DIR      地址和 ABI 的导出目录（默认 static/contracts，自动化测试会改成临时目录）
 const fs = require("fs");
 const path = require("path");
 const hre = require("hardhat");
 
 function exportArtifact(name, address, chainId, deployBlock) {
   const artifact = hre.artifacts.readArtifactSync(name);
-  const outDir = path.join(__dirname, "..", "static", "contracts");
+  const outDir = process.env.DEPLOY_OUT_DIR || path.join(__dirname, "..", "static", "contracts");
   fs.mkdirSync(outDir, { recursive: true });
   const file = path.join(outDir, `${name}.${hre.network.name}.json`);
   fs.writeFileSync(
     file,
     JSON.stringify({ contract: name, network: hre.network.name, chainId, address, deployBlock, abi: artifact.abi }, null, 2)
   );
-  return path.relative(path.join(__dirname, ".."), file);
+  return path.relative(process.cwd(), file);
 }
 
 async function main() {

@@ -18,3 +18,8 @@ coverage.json
 # 本地链部署产物（Sepolia 的地址文件需要提交，本地的不用）
 static/contracts/*.localhost.json
 static/contracts/*.hardhat.json
+
+# 后端本地数据库和测试缓存
+instance/
+*.db
+.pytest_cache/
